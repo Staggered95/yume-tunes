@@ -6,7 +6,7 @@ const router = express.Router();
 router.post('/login', authController.login);
 router.post('/register', authController.register);
 router.get('/refresh', authController.refresh);
-router.post("/refresh", refreshAccessToken);
+router.post("/refresh", authController.refresh);
 router.post('/logout', authController.logout);
 router.get('/me', verifyToken, authController.me);
 router.post('/forgot-password', authController.forgotPassword);
