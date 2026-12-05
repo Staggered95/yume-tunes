@@ -47,7 +47,7 @@ export const users = pgTable("users", {
 	lastName: varchar("last_name", { length: 100 }).default(sql`NULL`),
 	username: varchar({ length: 100 }).notNull(),
 	email: varchar({ length: 150 }).notNull(),
-	passwordHash: varchar("password_hash", { length: 80 }).notNull(),
+	passwordHash: varchar("password_hash", { length: 80 }),
 	createdAt: timestamp("created_at", { mode: 'string' }).default(sql`CURRENT_TIMESTAMP`),
 	userImage: text("user_image"),
 	bannerImage: text("banner_image"),
