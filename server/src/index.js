@@ -86,8 +86,6 @@ if (process.env.ENABLE_RECOMMENDATION_CRONS === 'true') {
     startRecommendationCrons();
 }
 
-// FOR TESTING: Uncomment the line below to run it every 1 minute!
-//cron.schedule('* * * * *', () => { console.log('Testing Engine...'); generateRecommendations(); });
 
 app.listen(port, '0.0.0.0', () => {
     logger.info({ port, env: process.env.NODE_ENV || 'development' }, 'Server started');
