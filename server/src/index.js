@@ -53,7 +53,6 @@ app.use(cors({
         }
         
         // 3. Gently block everything else (Return false instead of a fatal Error object!)
-        console.warn(`Blocked CORS request from origin: ${origin}`); 
         logger.warn({ origin }, 'Blocked CORS request');
         return callback(null, false); 
     },
@@ -83,11 +82,9 @@ app.use('/home', homeRoutes);
 app.use('/admin', adminRoutes);
 app.use('/contact', contactRoutes);
 
-// cron.schedule('0 3 * * *', () => {
-//     console.log('🌙 Running Nightly Recommendation Engine...');
-//     generateRecommendations();
-// });
-//startRecommendationCrons();
+if (process.env.ENABLE_RECOMMENDATION_CRONS === 'true') {
+    startRecommendationCrons();
+}
 
 // FOR TESTING: Uncomment the line below to run it every 1 minute!
 //cron.schedule('* * * * *', () => { console.log('Testing Engine...'); generateRecommendations(); });

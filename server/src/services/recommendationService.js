@@ -1,8 +1,9 @@
 import { query } from '../config/db.js';
+import { logger } from '../utils/logger.js';
 
 export async function getColdStartFallback(userId, limit = 12, excludeSongIds = []) {
-  const { rows } = await query(
-    `
+    const { rows } = await query(
+        `
     WITH popularity AS (
         SELECT
             s.id, s.title, s.cover_path, s.lyrics, s.file_path,
@@ -46,19 +47,20 @@ export async function getColdStartFallback(userId, limit = 12, excludeSongIds = 
     ORDER BY pop_score DESC
     LIMIT $3
     `,
-    [excludeSongIds, userId ?? null, limit]
-  );
+        [excludeSongIds, userId ?? null, limit]
+    );
 
-  return rows;
+    logger.debug({ userId, requested: limit, returned: rows.length }, 'Cold-start fallback served');
+    return rows;
 }
 
 export async function getForYouRecommendations(userId, limit = 12) {
-  if (!userId) {
-    return getColdStartFallback(null, limit);
-  }
+    if (!userId) {
+        return getColdStartFallback(null, limit);
+    }
 
-  const { rows: personalized } = await query(
-    `
+    const { rows: personalized } = await query(
+        `
     WITH jittered AS (
         SELECT
             s.id, s.title, s.cover_path, s.lyrics, s.file_path,
@@ -86,22 +88,27 @@ export async function getForYouRecommendations(userId, limit = 12) {
     ORDER BY live_score DESC
     LIMIT $2
     `,
-    [userId, limit]
-  );
+        [userId, limit]
+    );
 
-  if (personalized.length >= limit) {
-    return personalized;
-  }
+    if (personalized.length >= limit) {
+        logger.debug({ userId, personalizedCount: personalized.length }, 'Personalized recommendations served');
+        return personalized;
+    }
 
-  // Pad remaining slots with cold-start fallback
-  const existingIds = personalized.map((r) => r.song_id);
-  const fallback = await getColdStartFallback(userId, limit - personalized.length, existingIds);
-  return [...personalized, ...fallback];
+    const existingIds = personalized.map((r) => r.id);
+    const fallback = await getColdStartFallback(userId, limit - personalized.length, existingIds);
+
+    logger.debug(
+        { userId, personalizedCount: personalized.length, fallbackCount: fallback.length },
+        'Hybrid recommendations served'
+    );
+    return [...personalized, ...fallback];
 }
 
 export async function getUpNextSongs(songId, userId = null, limit = 5) {
-  const { rows } = await query(
-    `
+    const { rows } = await query(
+        `
     SELECT
         ss.similar_song_id AS song_id,
         s.title,
@@ -124,8 +131,9 @@ export async function getUpNextSongs(songId, userId = null, limit = 5) {
     ORDER BY (ss.similarity_score * (0.90 + random() * 0.20)) DESC
     LIMIT $3
     `,
-    [songId, userId, limit]
-  );
+        [songId, userId, limit]
+    );
 
-  return rows;
+    logger.debug({ songId, userId, returned: rows.length }, 'Up-next songs served');
+    return rows;
 }

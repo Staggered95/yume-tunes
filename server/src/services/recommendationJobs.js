@@ -1,14 +1,15 @@
 import 'dotenv/config';
 import { pool } from '../config/db.js';
+import { logger } from '../utils/logger.js';
 
 export async function computeSongSimilarities() {
-  const client = await pool.connect();
-  const start = Date.now();
-  try {
-    await client.query('BEGIN');
-    await client.query('TRUNCATE TABLE public.song_similarities');
+    const client = await pool.connect();
+    const start = Date.now();
+    try {
+        await client.query('BEGIN');
+        await client.query('TRUNCATE TABLE public.song_similarities');
 
-    const { rowCount } = await client.query(`
+        const { rowCount } = await client.query(`
       WITH weighted_tags AS (
           SELECT st.song_id, st.tag_id, (st.weight * t.base_weight) AS eff_weight
           FROM public.song_tags st
@@ -56,25 +57,26 @@ export async function computeSongSimilarities() {
       WHERE rn <= 20
     `);
 
-    await client.query('COMMIT');
-    console.log(`✅ song_similarities updated (${rowCount} rows) in ${Date.now() - start}ms`);
-    return rowCount;
-  } catch (err) {
-    await client.query('ROLLBACK');
-    throw err;
-  } finally {
-    client.release();
-  }
+        await client.query('COMMIT');
+        logger.info({ rowCount, durationMs: Date.now() - start }, 'song_similarities updated');
+        return rowCount;
+    } catch (err) {
+        await client.query('ROLLBACK');
+        logger.error({ err, durationMs: Date.now() - start }, 'computeSongSimilarities failed');
+        throw err;
+    } finally {
+        client.release();
+    }
 }
 
 export async function computeUserRecommendations() {
-  const client = await pool.connect();
-  const start = Date.now();
-  try {
-    await client.query('BEGIN');
-    await client.query('TRUNCATE TABLE public.user_recommendations');
+    const client = await pool.connect();
+    const start = Date.now();
+    try {
+        await client.query('BEGIN');
+        await client.query('TRUNCATE TABLE public.user_recommendations');
 
-    const { rowCount } = await client.query(`
+        const { rowCount } = await client.query(`
       WITH user_interactions AS (
           SELECT
               lh.user_id,
@@ -196,25 +198,26 @@ export async function computeUserRecommendations() {
       WHERE rn <= 50
     `);
 
-    await client.query('COMMIT');
-    console.log(`✅ user_recommendations updated (${rowCount} rows) in ${Date.now() - start}ms`);
-    return rowCount;
-  } catch (err) {
-    await client.query('ROLLBACK');
-    throw err;
-  } finally {
-    client.release();
-  }
+        await client.query('COMMIT');
+        logger.info({ rowCount, durationMs: Date.now() - start }, 'user_recommendations updated');
+        return rowCount;
+    } catch (err) {
+        await client.query('ROLLBACK');
+        logger.error({ err, durationMs: Date.now() - start }, 'computeUserRecommendations failed');
+        throw err;
+    } finally {
+        client.release();
+    }
 }
 
 // Run directly via CLI: node recommendationJobs.js
 if (process.argv[1] === new URL(import.meta.url).pathname) {
-  (async () => {
-    await computeSongSimilarities();
-    await computeUserRecommendations();
-    await pool.end();
-  })().catch((err) => {
-    console.error('❌ Batch job failed:', err.message);
-    pool.end().finally(() => process.exit(1));
-  });
+    (async () => {
+        await computeSongSimilarities();
+        await computeUserRecommendations();
+        await pool.end();
+    })().catch((err) => {
+        logger.error({ err }, 'Recommendation batch job failed');
+        pool.end().finally(() => process.exit(1));
+    });
 }

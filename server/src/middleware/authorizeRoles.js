@@ -1,31 +1,38 @@
-import { query } from '../config/db.js';
+import { eq } from 'drizzle-orm';
+import { db } from '../config/db.js';
+import { users } from '../models/schema.js';
+import { logger } from '../utils/logger.js';
 
 const authorizeRoles = (...allowedRoles) => {
     return async (req, res, next) => {
         try {
             const userId = req.user.id;
 
-            const text = 'SELECT role FROM users WHERE id = $1';
-            const result = await query(text, [userId]);
+            const [user] = await db
+                .select({ role: users.role })
+                .from(users)
+                .where(eq(users.id, userId))
+                .limit(1);
 
-            if (result.rows.length === 0) {
-                return res.status(404).json({ success: false, error: "User not found" });
+            if (!user) {
+                return res.status(404).json({ success: false, error: 'User not found' });
             }
 
-            const userRole = result.rows[0].role;
-
-            if (!allowedRoles.includes(userRole)) {
-                return res.status(403).json({ 
-                    success: false, 
-                    error: `Forbidden: Requires one of the following roles: ${allowedRoles.join(', ')}` 
+            if (!allowedRoles.includes(user.role)) {
+                logger.warn(
+                    { userId, role: user.role, allowedRoles, url: req.originalUrl },
+                    'Forbidden role access attempt'
+                );
+                return res.status(403).json({
+                    success: false,
+                    error: `Forbidden: Requires one of the following roles: ${allowedRoles.join(', ')}`,
                 });
             }
 
             next();
-            
         } catch (err) {
-            console.error("Role verification error:", err);
-            res.status(500).json({ success: false, error: "Internal server error" });
+            logger.error({ err, userId: req.user?.id }, 'Role verification error');
+            res.status(500).json({ success: false, error: 'Internal server error' });
         }
     };
 };
