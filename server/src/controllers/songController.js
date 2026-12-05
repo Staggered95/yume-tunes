@@ -1,149 +1,153 @@
-import { query } from '../config/db.js';
+import { eq, and, or, asc, ilike, inArray, sql } from 'drizzle-orm';
+import { db } from '../config/db.js';
+import { songs, animes, artists, songGenres, genres } from '../models/schema.js';
+import { logger } from '../utils/logger.js';
 
-const BASE_SONG_QUERY = `
-    SELECT 
-        s.id, s.title, s.song_type, s.file_path, s.cover_path, s.lyrics, duration_seconds, season,
-        a.title AS anime,
-        ar.name AS artist,
-        COALESCE(json_agg(g.name) FILTER (WHERE g.name IS NOT NULL), '[]') AS genres
-    FROM songs s
-    JOIN animes a ON s.anime_id = a.id
-    JOIN artists ar ON s.artist_id = ar.id
-    LEFT JOIN song_genres sg ON s.id = sg.song_id
-    LEFT JOIN genres g ON sg.genre_id = g.id
-`;
+const getPagination = (req) => {
+    const page = parseInt(req.query.page, 10) || 1;
+    const limit = parseInt(req.query.limit, 10) || 20;
+    return { page, limit, offset: (page - 1) * limit };
+};
 
-const GROUP_BY_CLAUSE = `GROUP BY s.id, a.title, ar.name`;
-
-// Helper function to keep our responses uniform!
 const createResponse = (rows, page, limit) => ({
     success: true,
     data: rows,
     pagination: {
         currentPage: page,
-        limit: limit,
-        hasMore: rows.length === limit 
-    }
+        limit,
+        hasMore: rows.length === limit,
+    },
 });
 
-const getAllSongs = async (req, res) => {
-    const page = parseInt(req.query.page) || 1;
-    const limit = parseInt(req.query.limit) || 20;
-    const offset = (page - 1) * limit;
+const fetchSongs = ({ where, limit, offset }) => {
+    const baseQuery = db
+        .select({
+            id: songs.id,
+            title: songs.title,
+            song_type: songs.songType,
+            file_path: songs.filePath,
+            cover_path: songs.coverPath,
+            lyrics: songs.lyrics,
+            duration_seconds: songs.durationSeconds,
+            season: songs.season,
+            anime: animes.title,
+            artist: artists.name,
+            genres: sql`COALESCE(json_agg(${genres.name}) FILTER (WHERE ${genres.name} IS NOT NULL), '[]')`,
+        })
+        .from(songs)
+        .innerJoin(animes, eq(songs.animeId, animes.id))
+        .innerJoin(artists, eq(songs.artistId, artists.id))
+        .leftJoin(songGenres, eq(songs.id, songGenres.songId))
+        .leftJoin(genres, eq(songGenres.genreId, genres.id));
 
-    const text = `${BASE_SONG_QUERY} ${GROUP_BY_CLAUSE} ORDER BY s.id LIMIT $1 OFFSET $2`;
-    
+    return (where ? baseQuery.where(where) : baseQuery)
+        .groupBy(songs.id, animes.title, artists.name)
+        .orderBy(asc(songs.id))
+        .limit(limit)
+        .offset(offset);
+};
+
+const getAllSongs = async (req, res) => {
+    const { page, limit, offset } = getPagination(req);
+
     try {
-        const result = await query(text, [limit, offset]);
-        res.status(200).json(createResponse(result.rows, page, limit));
+        const rows = await fetchSongs({ limit, offset });
+        res.status(200).json(createResponse(rows, page, limit));
     } catch (err) {
+        logger.error({ err, page, limit }, 'Error fetching all songs');
         res.status(500).json({ success: false, error: err.message });
     }
 };
 
 const getSongsByAnime = async (req, res) => {
-    const animeTitle = req.params.title; 
-    const page = parseInt(req.query.page) || 1;
-    const limit = parseInt(req.query.limit) || 20;
-    const offset = (page - 1) * limit;
-
-    const text = `${BASE_SONG_QUERY} WHERE a.title ILIKE $1 ${GROUP_BY_CLAUSE} ORDER BY s.id LIMIT $2 OFFSET $3`;
+    const animeTitle = req.params.title;
+    const { page, limit, offset } = getPagination(req);
 
     try {
-        const result = await query(text, [animeTitle, limit, offset]); 
-        res.status(200).json(createResponse(result.rows, page, limit));
+        const rows = await fetchSongs({
+            where: ilike(animes.title, animeTitle),
+            limit,
+            offset,
+        });
+        res.status(200).json(createResponse(rows, page, limit));
     } catch (err) {
+        logger.error({ err, animeTitle, page, limit }, 'Error fetching songs by anime');
         res.status(500).json({ success: false, error: err.message });
     }
 };
 
 const getSongsByArtist = async (req, res) => {
     const artistName = req.params.name;
-    const page = parseInt(req.query.page) || 1;
-    const limit = parseInt(req.query.limit) || 20;
-    const offset = (page - 1) * limit;
-
-    const text = `${BASE_SONG_QUERY} WHERE ar.name ILIKE $1 ${GROUP_BY_CLAUSE} ORDER BY s.id LIMIT $2 OFFSET $3`;
+    const { page, limit, offset } = getPagination(req);
 
     try {
-        const result = await query(text, [artistName, limit, offset]);
-        res.status(200).json(createResponse(result.rows, page, limit));
+        const rows = await fetchSongs({
+            where: ilike(artists.name, artistName),
+            limit,
+            offset,
+        });
+        res.status(200).json(createResponse(rows, page, limit));
     } catch (err) {
+        logger.error({ err, artistName, page, limit }, 'Error fetching songs by artist');
         res.status(500).json({ success: false, error: err.message });
     }
 };
 
 const getSongsByGenre = async (req, res) => {
-    const genres = req.query.genre;
-    const genreArray = Array.isArray(genres) ? genres : [genres];
-    
-    const page = parseInt(req.query.page) || 1;
-    const limit = parseInt(req.query.limit) || 20;
-    const offset = (page - 1) * limit;
-
-    const text = `
-        ${BASE_SONG_QUERY} 
-        WHERE g.name = ANY($1::text[]) 
-        ${GROUP_BY_CLAUSE}
-        ORDER BY s.id 
-        LIMIT $2 OFFSET $3
-    `;
+    const genreParam = req.query.genre;
+    const genreArray = Array.isArray(genreParam) ? genreParam : [genreParam];
+    const { page, limit, offset } = getPagination(req);
 
     try {
-        const result = await query(text, [genreArray, limit, offset]);
-        res.status(200).json(createResponse(result.rows, page, limit));
+        const rows = await fetchSongs({
+            where: inArray(genres.name, genreArray),
+            limit,
+            offset,
+        });
+        res.status(200).json(createResponse(rows, page, limit));
     } catch (err) {
+        logger.error({ err, genreArray, page, limit }, 'Error fetching songs by genre');
         res.status(500).json({ success: false, error: err.message });
     }
 };
 
 const getSearchResults = async (req, res) => {
     const { q, genre, type } = req.query;
-    const page = parseInt(req.query.page) || 1;
-    const limit = parseInt(req.query.limit) || 20;
-    const offset = (page - 1) * limit;
-    
-    let values = [];
-    let conditions = [];
+    const { page, limit, offset } = getPagination(req);
+
+    const conditions = [];
 
     if (q) {
-        values.push(`%${q}%`);
-        conditions.push(`(s.title ILIKE $${values.length} OR ar.name ILIKE $${values.length} OR a.title ILIKE $${values.length})`);
+        const pattern = `%${q}%`;
+        conditions.push(
+            or(
+                ilike(songs.title, pattern),
+                ilike(artists.name, pattern),
+                ilike(animes.title, pattern)
+            )
+        );
     }
 
-    if (genre) {
-        values.push(genre);
-        conditions.push(`g.name = $${values.length}`);
-    }
-
-    if (type) {
-        values.push(type);
-        conditions.push(`s.song_type = $${values.length}`);
-    }
-
-    const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : "";
-
-    values.push(limit);
-    const limitParam = `$${values.length}`; 
-    
-    values.push(offset);
-    const offsetParam = `$${values.length}`; 
-
-    const text = `
-        ${BASE_SONG_QUERY}
-        ${whereClause}
-        ${GROUP_BY_CLAUSE}
-        ORDER BY s.id ASC
-        LIMIT ${limitParam} OFFSET ${offsetParam}
-    `;
+    if (genre) conditions.push(eq(genres.name, genre));
+    if (type) conditions.push(eq(songs.songType, type));
 
     try {
-        const result = await query(text, values);
-        res.status(200).json(createResponse(result.rows, page, limit));
+        const rows = await fetchSongs({
+            where: conditions.length > 0 ? and(...conditions) : undefined,
+            limit,
+            offset,
+        });
+        res.status(200).json(createResponse(rows, page, limit));
     } catch (err) {
-        console.error("Search error:", err);
+        logger.error({ err, q, genre, type, page, limit }, 'Song search error');
         res.status(500).json({ success: false, error: err.message });
     }
 };
 
-export default { getAllSongs, getSongsByAnime, getSongsByArtist, getSongsByGenre, getSearchResults };
+export default {
+    getAllSongs,
+    getSongsByAnime,
+    getSongsByArtist,
+    getSongsByGenre,
+    getSearchResults,
+};

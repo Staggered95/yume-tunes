@@ -1,5 +1,5 @@
 import express from 'express';
-import adminController from '../controllers/adminController.js';
+import adminController from '../controllers/admin/index.js';
 import contentController from '../controllers/contentController.js';
 import verifyToken from '../middleware/verifyToken.js';
 import authorizeRoles from '../middleware/authorizeRoles.js';

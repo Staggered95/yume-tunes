@@ -1,75 +1,81 @@
-import { query } from '../config/db.js';
+import { eq, asc, count, ilike, sql } from 'drizzle-orm';
+import { db } from '../config/db.js';
+import { artists, songs, animes } from '../models/schema.js';
+import { logger } from '../utils/logger.js';
 
 const createResponse = (rows, page, limit) => ({
     success: true,
     data: rows,
     pagination: {
         currentPage: page,
-        limit: limit,
-        hasMore: rows.length === limit
-    }
+        limit,
+        hasMore: rows.length === limit,
+    },
 });
 
 const getArtists = async (req, res) => {
-    const page = parseInt(req.query.page) || 1;
-    const limit = parseInt(req.query.limit) || 20;
+    const page = parseInt(req.query.page, 10) || 1;
+    const limit = parseInt(req.query.limit, 10) || 20;
     const offset = (page - 1) * limit;
 
-    const text = `
-        SELECT ar.id, ar.name,
-               COUNT(s.id) AS track_count,
-               (SELECT cover_path FROM songs WHERE artist_id = ar.id LIMIT 1) AS profile_pic
-        FROM artists ar
-        LEFT JOIN songs s ON s.artist_id = ar.id
-        GROUP BY ar.id, ar.name
-        ORDER BY ar.name ASC
-        LIMIT $1 OFFSET $2
-    `;
-            
     try {
-        const result = await query(text, [limit, offset]);
-        res.status(200).json(createResponse(result.rows, page, limit));
+        const rows = await db
+            .select({
+                id: artists.id,
+                name: artists.name,
+                track_count: count(songs.id),
+                profile_pic: sql`(SELECT cover_path FROM songs WHERE artist_id = ${artists.id} LIMIT 1)`,
+            })
+            .from(artists)
+            .leftJoin(songs, eq(songs.artistId, artists.id))
+            .groupBy(artists.id, artists.name)
+            .orderBy(asc(artists.name))
+            .limit(limit)
+            .offset(offset);
+
+        res.status(200).json(createResponse(rows, page, limit));
     } catch (err) {
-        console.error("❌ Error fetching Artists:", err);
-        res.status(500).json({ success: false, error: "Internal Server Error" });
+        logger.error({ err, page, limit }, 'Error fetching artists');
+        res.status(500).json({ success: false, error: 'Internal Server Error' });
     }
-}
+};
 
 const getArtistDetails = async (req, res) => {
-    const artistName = req.params.name; 
-    const page = parseInt(req.query.page) || 1;
-    const limit = parseInt(req.query.limit) || 20;
+    const artistName = req.params.name;
+    const page = parseInt(req.query.page, 10) || 1;
+    const limit = parseInt(req.query.limit, 10) || 20;
     const offset = (page - 1) * limit;
 
-    const animeText = `
-        SELECT DISTINCT a.title, a.id, 
-        (SELECT cover_path FROM songs WHERE anime_id = a.id LIMIT 1) as anime_cover
-        FROM animes a
-        JOIN songs s ON s.anime_id = a.id
-        JOIN artists ar ON s.artist_id = ar.id 
-        WHERE ar.name ILIKE $1
-        ORDER BY a.title ASC 
-        LIMIT $2 OFFSET $3; 
-    `;
-
     try {
-        const animeResult = await query(animeText, [artistName, limit, offset]);
-        
+        const rows = await db
+            .selectDistinct({
+                title: animes.title,
+                id: animes.id,
+                anime_cover: sql`(SELECT cover_path FROM songs WHERE anime_id = ${animes.id} LIMIT 1)`,
+            })
+            .from(animes)
+            .innerJoin(songs, eq(songs.animeId, animes.id))
+            .innerJoin(artists, eq(songs.artistId, artists.id))
+            .where(ilike(artists.name, artistName))
+            .orderBy(asc(animes.title))
+            .limit(limit)
+            .offset(offset);
+
         res.status(200).json({
             success: true,
             data: {
-                featuredAnimes: animeResult.rows
+                featuredAnimes: rows,
             },
             pagination: {
                 currentPage: page,
-                limit: limit,
-                hasMore: animeResult.rows.length === limit
-            }
+                limit,
+                hasMore: rows.length === limit,
+            },
         });
     } catch (err) {
-        console.error("❌ Error fetching Artist details:", err);
+        logger.error({ err, artistName, page, limit }, 'Error fetching artist details');
         res.status(500).json({ success: false, error: err.message });
     }
-}
+};
 
 export default { getArtists, getArtistDetails };

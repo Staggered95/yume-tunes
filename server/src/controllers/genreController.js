@@ -1,22 +1,24 @@
-import { query } from '../config/db.js';
+import { eq, desc, count } from 'drizzle-orm';
+import { db } from '../config/db.js';
+import { genres, songGenres } from '../models/schema.js';
+import { logger } from '../utils/logger.js';
 
 const getGenreList = async (req, res) => {
-    const text = `
-        SELECT 
-            g.name AS genre, 
-            COUNT(sg.song_id) AS track_count
-        FROM genres g
-        LEFT JOIN song_genres sg ON g.id = sg.genre_id
-        GROUP BY g.id, g.name
-        ORDER BY track_count DESC;
-    `;
-
     try {
-        const result = await query(text);
-        res.status(200).json({ success: true, data: result.rows });
+        const rows = await db
+            .select({
+                genre: genres.name,
+                track_count: count(songGenres.songId),
+            })
+            .from(genres)
+            .leftJoin(songGenres, eq(genres.id, songGenres.genreId))
+            .groupBy(genres.id, genres.name)
+            .orderBy(desc(count(songGenres.songId)));
+
+        res.status(200).json({ success: true, data: rows });
     } catch (err) {
-        console.error("❌ Error fetching Genre List:", err);
-        res.status(500).json({ success: false, error: "Database error" });
+        logger.error({ err }, 'Error fetching genre list');
+        res.status(500).json({ success: false, error: 'Database error' });
     }
 };
 

@@ -1,51 +1,52 @@
-import { query } from '../config/db.js';
+import { eq, asc, min, count, sql } from 'drizzle-orm';
+import { db } from '../config/db.js';
+import { animes, songs } from '../models/schema.js';
+import { logger } from '../utils/logger.js';
 
-// Helper function for consistent pagination responses
 const createResponse = (rows, page, limit) => ({
     success: true,
     data: rows,
     pagination: {
         currentPage: page,
-        limit: limit,
-        hasMore: rows.length === limit 
-    }
+        limit,
+        hasMore: rows.length === limit,
+    },
 });
 
 const getAllAnime = async (req, res) => {
-    // 1. Grab pagination params
-    const page = parseInt(req.query.page) || 1;
-    const limit = parseInt(req.query.limit) || 20;
+    const page = parseInt(req.query.page, 10) || 1;
+    const limit = parseInt(req.query.limit, 10) || 20;
     const offset = (page - 1) * limit;
 
-    // 2. Add LIMIT $1 and OFFSET $2 to the end
-    const text = `
-        SELECT 
-            a.title,
-            MIN(a.id) as id,
-            COUNT(s.id) as track_count,
-            (
-                SELECT array_agg(cover_path)
-                FROM (
-                    SELECT cover_path 
-                    FROM songs 
-                    WHERE anime_id IN (
-                        SELECT id FROM animes WHERE title = a.title
-                    )
-                    AND cover_path IS NOT NULL
-                    LIMIT 4
-                ) sub
-            ) as collage_covers
-        FROM animes a
-        LEFT JOIN songs s ON s.anime_id = a.id
-        GROUP BY a.title
-        ORDER BY a.title ASC
-        LIMIT $1 OFFSET $2; 
-    `;
-
     try {
-        const result = await query(text, [limit, offset]);
-        res.status(200).json(createResponse(result.rows, page, limit));
+        const rows = await db
+            .select({
+                title: animes.title,
+                id: min(animes.id),
+                track_count: count(songs.id),
+                collage_covers: sql`(
+                    SELECT array_agg(cover_path)
+                    FROM (
+                        SELECT ${songs.coverPath}
+                        FROM ${songs}
+                        WHERE ${songs.animeId} IN (
+                            SELECT a2.id FROM animes a2 WHERE a2.title = ${animes.title}
+                        )
+                        AND ${songs.coverPath} IS NOT NULL
+                        LIMIT 4
+                    ) sub
+                )`,
+            })
+            .from(animes)
+            .leftJoin(songs, eq(songs.animeId, animes.id))
+            .groupBy(animes.title)
+            .orderBy(asc(animes.title))
+            .limit(limit)
+            .offset(offset);
+
+        res.status(200).json(createResponse(rows, page, limit));
     } catch (err) {
+        logger.error({ err, page, limit }, 'Error fetching all anime');
         res.status(500).json({ success: false, error: err.message });
     }
 };

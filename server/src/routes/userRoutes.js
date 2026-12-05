@@ -1,6 +1,6 @@
 import express from 'express';
 import verifyToken from '../middleware/verifyToken.js';
-import userController from '../controllers/userController.js';
+import userController from '../controllers/user/index.js';
 import telemetryController from '../controllers/telemetryController.js';
 
 import upload from '../middleware/upload.js';

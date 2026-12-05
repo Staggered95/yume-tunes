@@ -1,4 +1,5 @@
-import {sendEmail} from '../utils/sendEmail.js';
+import { sendEmail } from '../utils/sendEmail.js';
+import { logger } from '../utils/logger.js';
 
 export const submitContactForm = async (req, res) => {
     const { name, email, type, message } = req.body;
@@ -23,16 +24,17 @@ export const submitContactForm = async (req, res) => {
         `;
 
         await sendEmail({
-            to: process.env.EMAIL_USER, 
+            to: process.env.EMAIL_USER,
             subject: `[YumeTunes ${type}] from ${name}`,
             text: message,
             html: htmlContent,
-            replyTo: email 
+            replyTo: email,
         });
 
+        logger.info({ type, email }, 'Contact form submitted');
         res.status(200).json({ success: true, message: 'Message sent successfully. We will get back to you soon!' });
-    } catch (error) {
-        console.error('Contact Form Error:', error);
+    } catch (err) {
+        logger.error({ err, type, email }, 'Contact form error');
         res.status(500).json({ success: false, message: 'Failed to send message. Please try again later.' });
     }
 };
