@@ -18,6 +18,7 @@ import searchRoutes from './routes/searchRoutes.js'
 import homeRoutes from './routes/homeRoutes.js'
 import adminRoutes from './routes/adminRoutes.js'
 import contactRoutes from './routes/contactRoutes.js';
+import { logger, httpLogger } from './utils/logger.js';
 
 const app = express();
 app.set('trust proxy', 1);
@@ -53,6 +54,7 @@ app.use(cors({
         
         // 3. Gently block everything else (Return false instead of a fatal Error object!)
         console.warn(`Blocked CORS request from origin: ${origin}`); 
+        logger.warn({ origin }, 'Blocked CORS request');
         return callback(null, false); 
     },
     credentials: true, 
@@ -62,6 +64,7 @@ app.use(cors({
 
 app.use(express.json());
 app.use(cookieParser());
+app.use(httpLogger);
 app.use('/images/covers', express.static(path.join(__dirpath, '../../public/images/covers')));
 app.use('/images/users', express.static(path.join(__dirpath, '../../public/images/users')));
 app.use('/images/banners', express.static(path.join(__dirpath, '../../public/images/banners')));
@@ -89,6 +92,6 @@ app.use('/contact', contactRoutes);
 // FOR TESTING: Uncomment the line below to run it every 1 minute!
 //cron.schedule('* * * * *', () => { console.log('Testing Engine...'); generateRecommendations(); });
 
-app.listen(5000, '0.0.0.0', () => {
-  console.log(`Server running on port ${port}`);
-})
+app.listen(port, '0.0.0.0', () => {
+    logger.info({ port, env: process.env.NODE_ENV || 'development' }, 'Server started');
+});

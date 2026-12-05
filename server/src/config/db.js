@@ -2,6 +2,7 @@ import pkg from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import * as schema from '../models/schema.js';
 import * as relations from '../models/relations.js';
+import { logger } from '../utils/logger.js';
 
 const { Pool } = pkg;
 
@@ -22,7 +23,7 @@ const query = async (sql, params = []) => {
         }
         return await pool.query(sql, params);
     } catch (err) {
-        console.log("DB Error: ", err.message);
+        logger.error({ err }, 'DB query error');
         throw err;
     }
 };
