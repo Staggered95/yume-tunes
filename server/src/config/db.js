@@ -1,4 +1,8 @@
 import pkg from 'pg';
+import { drizzle } from 'drizzle-orm/node-postgres';
+import * as schema from '../models/schema.js';
+import * as relations from '../models/relations.js';
+
 const { Pool } = pkg;
 
 const pool = new Pool({
@@ -9,7 +13,9 @@ const pool = new Pool({
     port: process.env.DB_PORT,
 });
 
-const query = async (sql, params=[]) => {
+const db = drizzle({ client: pool, schema: { ...schema, ...relations } });
+
+const query = async (sql, params = []) => {
     try {
         if (process.env.NODE_ENV != "production") {
             //console.log("SQL: ", sql);
@@ -21,4 +27,4 @@ const query = async (sql, params=[]) => {
     }
 };
 
-export { pool, query };
+export { pool, query, db };

@@ -19,6 +19,7 @@
     "cookie-parser": "^1.4.7",
     "cors": "^2.8.6",
     "dotenv": "^17.2.4",
+    "drizzle-orm": "^0.45.4",
     "express": "^5.2.1",
     "express-rate-limit": "^8.3.1",
     "google-auth-library": "^11.3.4",
@@ -27,7 +28,9 @@
     "multer-storage-cloudinary": "^4.0.0",
     "node-cron": "^4.2.1",
     "nodemailer": "^8.0.2",
-    "pg": "^8.17.2"
+    "pg": "^8.17.2",
+    "pino": "^10.4.0",
+    "pino-http": "^11.0.0"
   },
   "overrides": {
     "multer-storage-cloudinary": {
@@ -35,6 +38,8 @@
     }
   },
   "devDependencies": {
-    "nodemon": "^3.1.11"
+    "drizzle-kit": "^0.31.11",
+    "nodemon": "^3.1.11",
+    "pino-pretty": "^13.2.0"
   }
 }

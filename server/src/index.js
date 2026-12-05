@@ -84,7 +84,7 @@ app.use('/contact', contactRoutes);
 //     console.log('🌙 Running Nightly Recommendation Engine...');
 //     generateRecommendations();
 // });
-startRecommendationCrons();
+//startRecommendationCrons();
 
 // FOR TESTING: Uncomment the line below to run it every 1 minute!
 //cron.schedule('* * * * *', () => { console.log('Testing Engine...'); generateRecommendations(); });

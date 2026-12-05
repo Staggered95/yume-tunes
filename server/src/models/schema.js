@@ -1,0 +1,258 @@
+import { pgTable, serial, varchar, text, integer, boolean, timestamp, unique, real, index, foreignKey, smallint, primaryKey, check } from "drizzle-orm/pg-core"
+import { sql } from "drizzle-orm"
+
+
+
+export const heroBanners = pgTable("hero_banners", {
+	id: serial().primaryKey().notNull(),
+	title: varchar({ length: 255 }),
+	subtitle: text(),
+	imagePath: text("image_path").notNull(),
+	targetUrl: text("target_url"),
+	bannerType: varchar("banner_type", { length: 50 }).default('home'),
+	displayOrder: integer("display_order").default(0),
+	isActive: boolean("is_active").default(true),
+	createdAt: timestamp("created_at", { mode: 'string' }).default(sql`CURRENT_TIMESTAMP`),
+});
+
+export const genres = pgTable("genres", {
+	id: serial().primaryKey().notNull(),
+	name: varchar({ length: 50 }).notNull(),
+}, (table) => [
+	unique("genres_name_key").on(table.name),
+]);
+
+export const quotes = pgTable("quotes", {
+	id: serial().primaryKey().notNull(),
+	quoteText: text("quote_text").notNull(),
+	author: varchar({ length: 255 }).notNull(),
+	anime: varchar({ length: 255 }),
+	quoteType: varchar("quote_type", { length: 50 }).default('normal'),
+	isActive: boolean("is_active").default(true),
+	createdAt: timestamp("created_at", { mode: 'string' }).default(sql`CURRENT_TIMESTAMP`),
+});
+
+export const tags = pgTable("tags", {
+	id: serial().primaryKey().notNull(),
+	name: varchar({ length: 50 }).notNull(),
+	category: varchar({ length: 30 }).notNull(),
+	baseWeight: real("base_weight").default(1).notNull(),
+}, (table) => [
+	unique("tags_name_key").on(table.name),
+]);
+
+export const users = pgTable("users", {
+	id: serial().primaryKey().notNull(),
+	firstName: varchar("first_name", { length: 100 }),
+	lastName: varchar("last_name", { length: 100 }).default(sql`NULL`),
+	username: varchar({ length: 100 }).notNull(),
+	email: varchar({ length: 150 }).notNull(),
+	passwordHash: varchar("password_hash", { length: 80 }).notNull(),
+	createdAt: timestamp("created_at", { mode: 'string' }).default(sql`CURRENT_TIMESTAMP`),
+	userImage: text("user_image"),
+	bannerImage: text("banner_image"),
+	role: varchar({ length: 20 }).default('user'),
+}, (table) => [
+	unique("users_username_key").on(table.username),
+	unique("users_email_key").on(table.email),
+]);
+
+export const listeningHistory = pgTable("listening_history", {
+	id: serial().primaryKey().notNull(),
+	userId: integer("user_id"),
+	songId: integer("song_id"),
+	listenedSeconds: integer("listened_seconds").notNull(),
+	durationSeconds: integer("duration_seconds").notNull(),
+	wasSkipped: boolean("was_skipped").default(false),
+	createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).default(sql`CURRENT_TIMESTAMP`),
+}, (table) => [
+	index("idx_listening_history_user_recent").using("btree", table.userId.asc().nullsLast().op("timestamptz_ops"), table.createdAt.desc().nullsFirst().op("int4_ops")),
+	index("idx_listening_history_user_song").using("btree", table.userId.asc().nullsLast().op("int4_ops"), table.songId.asc().nullsLast().op("int4_ops")),
+	foreignKey({
+			columns: [table.songId],
+			foreignColumns: [songs.id],
+			name: "listening_history_song_id_fkey"
+		}).onDelete("cascade"),
+	foreignKey({
+			columns: [table.userId],
+			foreignColumns: [users.id],
+			name: "listening_history_user_id_fkey"
+		}).onDelete("cascade"),
+]);
+
+export const songs = pgTable("songs", {
+	id: serial().primaryKey().notNull(),
+	artistId: integer("artist_id"),
+	animeId: integer("anime_id"),
+	durationSeconds: integer("duration_seconds"),
+	lyrics: text(),
+	filePath: text("file_path").notNull(),
+	title: text(),
+	songType: varchar("song_type", { length: 20 }),
+	coverPath: varchar("cover_path", { length: 500 }),
+	season: integer().default(1),
+}, (table) => [
+	foreignKey({
+			columns: [table.animeId],
+			foreignColumns: [animes.id],
+			name: "songs_anime_id_fkey"
+		}).onDelete("cascade"),
+	foreignKey({
+			columns: [table.artistId],
+			foreignColumns: [artists.id],
+			name: "songs_artist_id_fkey"
+		}).onDelete("cascade"),
+	unique("songs_file_path_key").on(table.filePath),
+]);
+
+export const playlists = pgTable("playlists", {
+	id: serial().primaryKey().notNull(),
+	userId: integer("user_id"),
+	name: varchar({ length: 255 }).notNull(),
+	description: text(),
+	createdAt: timestamp("created_at", { mode: 'string' }).default(sql`CURRENT_TIMESTAMP`),
+}, (table) => [
+	foreignKey({
+			columns: [table.userId],
+			foreignColumns: [users.id],
+			name: "playlists_user_id_fkey"
+		}).onDelete("cascade"),
+]);
+
+export const userRecommendations = pgTable("user_recommendations", {
+	id: serial().primaryKey().notNull(),
+	userId: integer("user_id"),
+	songId: integer("song_id"),
+	affinityScore: real("affinity_score").default(0),
+	createdAt: timestamp("created_at", { mode: 'string' }).default(sql`CURRENT_TIMESTAMP`),
+	reason: varchar({ length: 100 }),
+}, (table) => [
+	index("idx_user_recs_user_score").using("btree", table.userId.asc().nullsLast().op("int4_ops"), table.affinityScore.desc().nullsFirst().op("int4_ops")),
+	foreignKey({
+			columns: [table.songId],
+			foreignColumns: [songs.id],
+			name: "user_recommendations_song_id_fkey"
+		}).onDelete("cascade"),
+	foreignKey({
+			columns: [table.userId],
+			foreignColumns: [users.id],
+			name: "user_recommendations_user_id_fkey"
+		}).onDelete("cascade"),
+	unique("user_recommendations_user_id_song_id_key").on(table.userId, table.songId),
+]);
+
+export const artists = pgTable("artists", {
+	id: serial().primaryKey().notNull(),
+	name: varchar({ length: 255 }).notNull(),
+}, (table) => [
+	unique("artists_name_key").on(table.name),
+]);
+
+export const animes = pgTable("animes", {
+	id: serial().primaryKey().notNull(),
+	title: varchar({ length: 255 }).notNull(),
+	artistId: integer("artist_id"),
+	releaseYear: smallint("release_year"),
+}, (table) => [
+	foreignKey({
+			columns: [table.artistId],
+			foreignColumns: [artists.id],
+			name: "albums_artist_id_fkey"
+		}).onDelete("cascade"),
+	unique("animes_title_key").on(table.title),
+]);
+
+export const songGenres = pgTable("song_genres", {
+	songId: integer("song_id").notNull(),
+	genreId: integer("genre_id").notNull(),
+}, (table) => [
+	foreignKey({
+			columns: [table.genreId],
+			foreignColumns: [genres.id],
+			name: "song_genres_genre_id_fkey"
+		}).onDelete("cascade"),
+	foreignKey({
+			columns: [table.songId],
+			foreignColumns: [songs.id],
+			name: "song_genres_song_id_fkey"
+		}).onDelete("cascade"),
+	primaryKey({ columns: [table.songId, table.genreId], name: "song_genres_pkey"}),
+]);
+
+export const songTags = pgTable("song_tags", {
+	songId: integer("song_id").notNull(),
+	tagId: integer("tag_id").notNull(),
+	weight: real().default(1).notNull(),
+}, (table) => [
+	index("idx_song_tags_tag_id").using("btree", table.tagId.asc().nullsLast().op("int4_ops")),
+	foreignKey({
+			columns: [table.songId],
+			foreignColumns: [songs.id],
+			name: "song_tags_song_id_fkey"
+		}).onDelete("cascade"),
+	foreignKey({
+			columns: [table.tagId],
+			foreignColumns: [tags.id],
+			name: "song_tags_tag_id_fkey"
+		}).onDelete("cascade"),
+	primaryKey({ columns: [table.songId, table.tagId], name: "song_tags_pkey"}),
+	check("song_tags_weight_check", sql`(weight > (0)::double precision) AND (weight <= (1.0)::double precision)`),
+]);
+
+export const likedSongs = pgTable("liked_songs", {
+	userId: integer("user_id").notNull(),
+	songId: integer("song_id").notNull(),
+	likedAt: timestamp("liked_at", { mode: 'string' }).default(sql`CURRENT_TIMESTAMP`),
+}, (table) => [
+	foreignKey({
+			columns: [table.songId],
+			foreignColumns: [songs.id],
+			name: "liked_songs_song_id_fkey"
+		}).onDelete("cascade"),
+	foreignKey({
+			columns: [table.userId],
+			foreignColumns: [users.id],
+			name: "liked_songs_user_id_fkey"
+		}).onDelete("cascade"),
+	primaryKey({ columns: [table.userId, table.songId], name: "liked_songs_pkey"}),
+]);
+
+export const playlistSongs = pgTable("playlist_songs", {
+	playlistId: integer("playlist_id").notNull(),
+	songId: integer("song_id").notNull(),
+	addedAt: timestamp("added_at", { mode: 'string' }).default(sql`CURRENT_TIMESTAMP`),
+	positionOrder: integer("position_order"),
+}, (table) => [
+	foreignKey({
+			columns: [table.playlistId],
+			foreignColumns: [playlists.id],
+			name: "playlist_songs_playlist_id_fkey"
+		}).onDelete("cascade"),
+	foreignKey({
+			columns: [table.songId],
+			foreignColumns: [songs.id],
+			name: "playlist_songs_song_id_fkey"
+		}).onDelete("cascade"),
+	primaryKey({ columns: [table.playlistId, table.songId], name: "playlist_songs_pkey"}),
+]);
+
+export const songSimilarities = pgTable("song_similarities", {
+	songId: integer("song_id").notNull(),
+	similarSongId: integer("similar_song_id").notNull(),
+	similarityScore: real("similarity_score").notNull(),
+	updatedAt: timestamp("updated_at", { withTimezone: true, mode: 'string' }).default(sql`CURRENT_TIMESTAMP`),
+}, (table) => [
+	index("idx_song_similarities_lookup").using("btree", table.songId.asc().nullsLast().op("int4_ops"), table.similarityScore.desc().nullsFirst().op("int4_ops")),
+	foreignKey({
+			columns: [table.similarSongId],
+			foreignColumns: [songs.id],
+			name: "song_similarities_similar_song_id_fkey"
+		}).onDelete("cascade"),
+	foreignKey({
+			columns: [table.songId],
+			foreignColumns: [songs.id],
+			name: "song_similarities_song_id_fkey"
+		}).onDelete("cascade"),
+	primaryKey({ columns: [table.songId, table.similarSongId], name: "song_similarities_pkey"}),
+	check("song_similarities_check", sql`song_id <> similar_song_id`),
+]);
