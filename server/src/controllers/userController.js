@@ -1,5 +1,6 @@
 import { query } from '../config/db.js';
 import { deleteMedia } from '../utils/mediaManager.js';
+import { getForYouRecommendations } from '../services/recommendationService.js';
 
 
 const toggleLikeSong = async (req, res) => {
@@ -95,7 +96,7 @@ const getUserDetails = async(req, res) => {
 }
 
 const getUserHomeData = async (req, res) => {
-    const userId = req.user.id; 
+    const userId = req.user.id;
 
     const continueQuery = `
         SELECT 
@@ -112,30 +113,17 @@ const getUserHomeData = async (req, res) => {
         LIMIT 10
     `;
 
-    const recommendQuery = `
-        SELECT 
-            s.id, s.title, s.cover_path, s.lyrics, s.file_path, 
-            ar.name AS artist, a.title AS anime
-        FROM user_recommendations ur
-        JOIN songs s ON ur.song_id = s.id
-        JOIN artists ar ON s.artist_id = ar.id
-        JOIN animes a ON s.anime_id = a.id
-        WHERE ur.user_id = $1
-        ORDER BY ur.affinity_score DESC
-        LIMIT 10
-    `;
-
     try {
-        const [continueRes, recommendRes] = await Promise.all([
+        const [continueRes, recommended] = await Promise.all([
             query(continueQuery, [userId]),
-            query(recommendQuery, [userId])
+            getForYouRecommendations(userId, 10)
         ]);
 
-        res.status(200).json({ 
-            success: true, 
+        res.status(200).json({
+            success: true,
             data: {
                 continueListening: continueRes.rows,
-                recommended: recommendRes.rows
+                recommended
             }
         });
     } catch (err) {

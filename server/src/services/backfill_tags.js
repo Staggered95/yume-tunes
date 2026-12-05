@@ -1,6 +1,6 @@
 import 'dotenv/config';
 import axios from 'axios';
-import { pool, query } from './db.js';
+import { pool, query } from '../config/db.js'
 
 const API_KEY = process.env.GEMINI_API_KEY;
 const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';

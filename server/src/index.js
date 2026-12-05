@@ -3,9 +3,10 @@ import 'dotenv/config';
 import cookieParser from 'cookie-parser';
 import cors from 'cors';
 import path from 'path';
-import cron from 'node-cron';
+//import cron from 'node-cron';
 import { fileURLToPath } from 'url';
-import { generateRecommendations } from './services/recommendationEngine.js'
+//import { generateRecommendations } from './services/recommendationEngine.js'
+import { startRecommendationCrons } from './services/recommendationCron.js';
 import songRoutes from './routes/songRoutes.js';
 import animeRoutes from './routes/animeRoutes.js'
 import artistRoutes from './routes/artistRoutes.js'
@@ -79,10 +80,11 @@ app.use('/home', homeRoutes);
 app.use('/admin', adminRoutes);
 app.use('/contact', contactRoutes);
 
-cron.schedule('0 3 * * *', () => {
-    console.log('🌙 Running Nightly Recommendation Engine...');
-    generateRecommendations();
-});
+// cron.schedule('0 3 * * *', () => {
+//     console.log('🌙 Running Nightly Recommendation Engine...');
+//     generateRecommendations();
+// });
+startRecommendationCrons();
 
 // FOR TESTING: Uncomment the line below to run it every 1 minute!
 //cron.schedule('* * * * *', () => { console.log('Testing Engine...'); generateRecommendations(); });
