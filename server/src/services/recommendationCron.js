@@ -24,8 +24,20 @@ export function startRecommendationCrons() {
     cron.schedule('0 */4 * * *', async () => {
         const start = Date.now();
         try {
-            await computeUserRecommendations();
-            logger.info({ durationMs: Date.now() - start }, 'Cron user_recommendations completed');
+            const rowCount = await computeUserRecommendations();
+            const durationSec = Math.round((Date.now() - start) / 1000);
+            logger.info({ rowCount, durationMs: Date.now() - start }, 'Cron user_recommendations completed');
+
+            await notifyAdmin(
+                `[YumeTunes] User Recommendations Refreshed (${rowCount} rows)`,
+                `
+                <div style="font-family: sans-serif; background: #1a1a2e; color: #e0e0e0; padding: 20px; border-radius: 8px; border: 1px solid #22c55e;">
+                    <h2 style="color: #22c55e; margin-top: 0;">User Recommendations Updated</h2>
+                    <p><strong>Rows Generated:</strong> ${rowCount}</p>
+                    <p><strong>Duration:</strong> ${durationSec}s</p>
+                </div>
+                `
+            );
         } catch (err) {
             logger.error({ err, durationMs: Date.now() - start }, 'Cron user_recommendations failed');
             await notifyAdmin(
@@ -46,10 +58,9 @@ export function startRecommendationCrons() {
         const start = Date.now();
         try {
             const tagged = await backfillUntaggedSongs();
-            let similarityRows = 0;
 
             if (tagged > 0) {
-                similarityRows = await computeSongSimilarities();
+                const similarityRows = await computeSongSimilarities();
                 const durationSec = Math.round((Date.now() - start) / 1000);
 
                 await notifyAdmin(
@@ -57,7 +68,7 @@ export function startRecommendationCrons() {
                     `
                     <div style="font-family: sans-serif; background: #1a1a2e; color: #e0e0e0; padding: 20px; border-radius: 8px; border: 1px solid #9D5CFA;">
                         <h2 style="color: #ffffff; margin-top: 0;">Daily Tagging Batch Complete</h2>
-                        <p><strong>Songs Tagged:</strong> ${tagged}</p>
+                        <p><strong>New Songs Tagged:</strong> ${tagged}</p>
                         <p><strong>Similarity Pairs Rebuilt:</strong> ${similarityRows}</p>
                         <p><strong>Duration:</strong> ${durationSec}s</p>
                     </div>
