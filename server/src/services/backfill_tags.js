@@ -51,9 +51,14 @@ async function callGeminiWithRetry(prompt, retries = 3) {
             return JSON.parse(res.data.candidates[0].content.parts[0].text);
         } catch (err) {
             const status = err.response?.status;
-            if ((status === 429 || status >= 500) && attempt < retries) {
+            const isRetryable = status === 429 || status >= 500 || err instanceof SyntaxError;
+
+            if (isRetryable && attempt < retries) {
                 const wait = attempt * 15000;
-                logger.warn({ status, attempt, retries, waitSec: wait / 1000 }, 'Gemini rate-limited/error, backing off');
+                logger.warn(
+                    { status, err: err.message, attempt, retries, waitSec: wait / 1000 },
+                    'Gemini error/truncated JSON, backing off'
+                );
                 await sleep(wait);
             } else {
                 throw err;
