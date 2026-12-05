@@ -51,7 +51,7 @@ export function startRecommendationCrons() {
                 `
             );
         }
-    });
+    }, { timezone: 'Asia/Kolkata' });
 
     // Daily at 3:00 AM: tag newly added songs, then rebuild similarities if any were tagged
     cron.schedule('0 3 * * *', async () => {
@@ -99,7 +99,7 @@ export function startRecommendationCrons() {
                 `
             );
         }
-    });
+    }, { timezone: 'Asia/Kolkata' });
 
     logger.info('Recommendation crons scheduled');
 }
