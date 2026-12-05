@@ -52,6 +52,7 @@ export const users = pgTable("users", {
 	userImage: text("user_image"),
 	bannerImage: text("banner_image"),
 	role: varchar({ length: 20 }).default('user'),
+	googleId: varchar('google_id', { length: 255 }).unique(),
 }, (table) => [
 	unique("users_username_key").on(table.username),
 	unique("users_email_key").on(table.email),
