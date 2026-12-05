@@ -3,9 +3,7 @@ import 'dotenv/config';
 import cookieParser from 'cookie-parser';
 import cors from 'cors';
 import path from 'path';
-//import cron from 'node-cron';
 import { fileURLToPath } from 'url';
-//import { generateRecommendations } from './services/recommendationEngine.js'
 import { startRecommendationCrons } from './services/recommendationCron.js';
 import songRoutes from './routes/songRoutes.js';
 import animeRoutes from './routes/animeRoutes.js'
