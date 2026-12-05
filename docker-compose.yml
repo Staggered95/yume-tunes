@@ -30,6 +30,7 @@ services:
       EMAIL_PASS: ${EMAIL_PASS}
       GEMINI_API_KEY: ${GEMINI_API_KEY}
       GEMINI_MODEL: ${GEMINI_MODEL}
+      ADMIN_EMAIL: ${ADMIN_EMAIL}
     depends_on:
       - db
     volumes:

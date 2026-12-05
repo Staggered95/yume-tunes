@@ -5,15 +5,17 @@ import { sendEmail } from '../utils/sendEmail.js';
 import { logger } from '../utils/logger.js';
 
 async function notifyAdmin(subject, html) {
-    if (!process.env.EMAIL_USER) return;
+    const recipient = process.env.ADMIN_EMAIL || process.env.EMAIL_USER;
+    if (!recipient) return;
+
     try {
         await sendEmail({
-            to: process.env.EMAIL_USER,
+            to: recipient,
             subject,
             html,
         });
     } catch (mailErr) {
-        logger.error({ err: mailErr, subject }, 'Failed to send cron alert email');
+        logger.error({ err: mailErr, subject, recipient }, 'Failed to send cron alert email');
     }
 }
 
