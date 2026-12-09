@@ -28,16 +28,6 @@ export function startRecommendationCrons() {
             const durationSec = Math.round((Date.now() - start) / 1000);
             logger.info({ rowCount, durationMs: Date.now() - start }, 'Cron user_recommendations completed');
 
-            await notifyAdmin(
-                `[YumeTunes] User Recommendations Refreshed (${rowCount} rows)`,
-                `
-                <div style="font-family: sans-serif; background: #1a1a2e; color: #e0e0e0; padding: 20px; border-radius: 8px; border: 1px solid #22c55e;">
-                    <h2 style="color: #22c55e; margin-top: 0;">User Recommendations Updated</h2>
-                    <p><strong>Rows Generated:</strong> ${rowCount}</p>
-                    <p><strong>Duration:</strong> ${durationSec}s</p>
-                </div>
-                `
-            );
         } catch (err) {
             logger.error({ err, durationMs: Date.now() - start }, 'Cron user_recommendations failed');
             await notifyAdmin(
