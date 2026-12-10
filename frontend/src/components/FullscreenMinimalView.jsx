@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { parseLRC } from '../utils/lyricsParser';
 import ProgressBar from '../minicomps/ProgressBar';
 import LiveLyrics from '../minicomps/LiveLyrics';
@@ -7,18 +7,38 @@ import LikeButton from '../minicomps/LikeButton';
 import AddToPlaylistButton from '../minicomps/AddToPlaylistButton';
 import MediaControllers from '../minicomps/MediaControllerIcons';
 import { getMediaUrl } from '../utils/media';
+import {
+  formatArtists,
+  formatThemeBadge,
+  getAvailableLyricLangs,
+  resolveSongLyrics,
+} from '../utils/songFormatters';
+
+const LYRIC_LANG_STORAGE_KEY = 'yumetunes_lyric_lang';
 
 const FullscreenMinimalView = ({ isOpen, onClose, onToggle, song }) => {
-  const [lyrics, setLyrics] = useState([]);
-  const [lyricLang, setLyricLang] = useState('EN'); 
-
-  useEffect(() => {
-    if (song?.lyrics) {
-      setLyrics(parseLRC(song.lyrics));
-    } else {
-      setLyrics([]); 
+  const [preferredLang, setPreferredLang] = useState(() => {
+    try {
+      return localStorage.getItem(LYRIC_LANG_STORAGE_KEY) || 'EN';
+    } catch {
+      return 'EN';
     }
-  }, [song, lyricLang]); 
+  });
+
+  const availableLangs = useMemo(() => getAvailableLyricLangs(song), [song]);
+
+  const { text: activeLyricText, activeLang } = useMemo(
+    () => resolveSongLyrics(song, preferredLang),
+    [song, preferredLang]
+  );
+
+  const lyrics = useMemo(
+    () => (activeLyricText ? parseLRC(activeLyricText) : []),
+    [activeLyricText]
+  );
+
+  const artistLabel = useMemo(() => formatArtists(song), [song]);
+  const themeBadge = useMemo(() => formatThemeBadge(song), [song]);
 
   useEffect(() => {
     if (isOpen) document.body.style.overflow = 'hidden';
@@ -36,11 +56,15 @@ const FullscreenMinimalView = ({ isOpen, onClose, onToggle, song }) => {
   }, [isOpen, onClose]);
 
   const handleLangToggle = () => {
-      setLyricLang(prev => {
-          if (prev === 'EN') return 'RO';
-          if (prev === 'RO') return 'JP';
-          return 'EN';
-      });
+    if (availableLangs.length < 2) return;
+    const currentIdx = availableLangs.indexOf(activeLang);
+    const nextLang = availableLangs[(currentIdx + 1) % availableLangs.length];
+    setPreferredLang(nextLang);
+    try {
+      localStorage.setItem(LYRIC_LANG_STORAGE_KEY, nextLang);
+    } catch {
+      // ignore storage errors
+    }
   };
 
   return (
@@ -65,19 +89,19 @@ const FullscreenMinimalView = ({ isOpen, onClose, onToggle, song }) => {
 
         <div className="absolute left-1/2 -translate-x-1/2 flex flex-col items-center text-center w-[32%] md:w-[26%] lg:w-1/3 pointer-events-none">
             <span className="text-[10px] md:text-xs font-bold tracking-[0.2em] text-text-secondary uppercase truncate w-full">
-                {song?.anime || "Single"}
+                {song?.anime || "Single"}{themeBadge ? ` · ${themeBadge}` : ''}
             </span>
         </div>
         
         <div className="flex items-center gap-2 lg:gap-3 shrink-0">
-            {lyrics.length > 0 && (
+            {availableLangs.length > 1 && (
                 <button 
                     onClick={handleLangToggle}
-                    title="Change Lyrics Script"
-                    className="hidden md:flex items-center justify-center w-9 h-9 lg:w-10 lg:h-10 bg-background-secondary border border-border rounded-full hover:bg-background-hover hover:border-border-hover transition-all duration-300 hover:scale-105"
+                    title={`Switch Lyrics Script (${availableLangs.join(' / ')})`}
+                    className="flex items-center justify-center w-9 h-9 lg:w-10 lg:h-10 bg-background-secondary border border-border rounded-full hover:bg-background-hover hover:border-border-hover transition-all duration-300 hover:scale-105"
                 >
                     <span className="text-xs font-black tracking-widest text-text-primary">
-                        {lyricLang}
+                        {activeLang}
                     </span>
                 </button>
             )}
@@ -122,7 +146,7 @@ const FullscreenMinimalView = ({ isOpen, onClose, onToggle, song }) => {
                 </div>
             </div>
             <p className="text-sm md:text-lg lg:text-xl xl:text-2xl text-text-secondary font-medium mt-1 md:mt-2 w-full break-words whitespace-normal line-clamp-2 md:pr-4">
-                {song?.artist}
+                {artistLabel}
             </p>
           </div>
         </div>
@@ -130,7 +154,7 @@ const FullscreenMinimalView = ({ isOpen, onClose, onToggle, song }) => {
         {/* Focused Lyrics */}
         <div className="flex-1 min-w-0 min-h-0 w-full max-w-2xl lg:max-w-4xl xl:max-w-5xl h-44 md:h-full flex items-center">
             {lyrics.length > 0 ? (
-                <LiveLyrics lyrics={lyrics} language={lyricLang} />
+                <LiveLyrics lyrics={lyrics} language={activeLang || preferredLang} />
             ) : (
                 <div className="w-full text-center md:text-left text-text-muted text-xl md:text-2xl font-bold tracking-widest uppercase">
                     No Lyrics Available

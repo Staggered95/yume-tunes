@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { usePlayback } from '../context/PlaybackContext';
 import { useSongs } from '../context/SongContext';
 import { parseLRC } from '../utils/lyricsParser';
@@ -7,306 +7,352 @@ import LiveLyrics from '../minicomps/LiveLyrics';
 import OptionsMenu from '../minicomps/OptionsMenu';
 import MediaControllers from '../minicomps/MediaControllerIcons';
 import { getMediaUrl } from '../utils/media';
+import {
+  formatArtists,
+  formatThemeBadge,
+  getAvailableLyricLangs,
+  resolveSongLyrics,
+} from '../utils/songFormatters';
+
+const LYRIC_LANG_STORAGE_KEY = 'yumetunes_lyric_lang';
+
+const readSavedLang = () => {
+  try {
+    return localStorage.getItem(LYRIC_LANG_STORAGE_KEY) || 'EN';
+  } catch {
+    return 'EN';
+  }
+};
 
 const FullscreenUtilityView = ({ isOpen, onClose, onToggle, song }) => {
   const { isPlaying } = usePlayback();
-  const { queue, currentIndex, playQueue, reorderQueue } = useSongs(); 
-  
-  const [activeTab, setActiveTab] = useState('queue'); 
-  const [lyricLang, setLyricLang] = useState('EN');
-  const [lyrics, setLyrics] = useState([]);
-  
+  const { queue, currentIndex, playQueue, reorderQueue } = useSongs();
+
+  const [activeTab, setActiveTab] = useState('queue');
+  const [preferredLang, setPreferredLang] = useState(readSavedLang);
 
   // === RESPONSIVE STATE ===
   const [isDesktop, setIsDesktop] = useState(window.innerWidth >= 1024);
-  const [leftWidth, setLeftWidth] = useState(40); 
+  const [leftWidth, setLeftWidth] = useState(40);
   const [isDraggingPane, setIsDraggingPane] = useState(false);
-  
+
   // === MOBILE BOTTOM SHEET STATE ===
   const [isSheetExpanded, setIsSheetExpanded] = useState(false);
   const [touchStartY, setTouchStartY] = useState(null);
-  
+
   const [draggedIdx, setDraggedIdx] = useState(null);
   const [dragOverIdx, setDragOverIdx] = useState(null);
 
+  // Sync language preference if changed in Minimal View before toggling here
   useEffect(() => {
-      const handleResize = () => setIsDesktop(window.innerWidth >= 1024);
-      window.addEventListener('resize', handleResize);
-      return () => window.removeEventListener('resize', handleResize);
-  }, []);
+    if (isOpen) {
+      setPreferredLang(readSavedLang());
+    }
+  }, [isOpen]);
 
   useEffect(() => {
-    if (song?.lyrics) setLyrics(parseLRC(song.lyrics));
-    else setLyrics([]); 
-  }, [song]);
+    const handleResize = () => setIsDesktop(window.innerWidth >= 1024);
+    window.addEventListener('resize', handleResize);
+    return () => window.removeEventListener('resize', handleResize);
+  }, []);
+
+  const availableLangs = useMemo(() => getAvailableLyricLangs(song), [song]);
+
+  const { text: activeLyricText, activeLang } = useMemo(
+    () => resolveSongLyrics(song, preferredLang),
+    [song, preferredLang]
+  );
+
+  const lyrics = useMemo(
+    () => (activeLyricText ? parseLRC(activeLyricText) : []),
+    [activeLyricText]
+  );
+
+  const artistLabel = useMemo(() => formatArtists(song), [song]);
+  const themeBadge = useMemo(() => formatThemeBadge(song), [song]);
 
   // === DESKTOP RESIZER LOGIC ===
   useEffect(() => {
-    if (!isDesktop) return; 
+    if (!isDesktop) return;
     const handleMouseMove = (e) => {
-        if (!isDraggingPane) return;
-        const newWidth = (e.clientX / window.innerWidth) * 100;
-        if (newWidth > 30 && newWidth < 60) setLeftWidth(newWidth);
+      if (!isDraggingPane) return;
+      const newWidth = (e.clientX / window.innerWidth) * 100;
+      if (newWidth > 30 && newWidth < 60) setLeftWidth(newWidth);
     };
     const handleMouseUp = () => setIsDraggingPane(false);
 
     if (isDraggingPane) {
-        document.addEventListener('mousemove', handleMouseMove);
-        document.addEventListener('mouseup', handleMouseUp);
-        document.body.style.userSelect = 'none'; 
+      document.addEventListener('mousemove', handleMouseMove);
+      document.addEventListener('mouseup', handleMouseUp);
+      document.body.style.userSelect = 'none';
     } else {
-        document.body.style.userSelect = 'auto';
+      document.body.style.userSelect = 'auto';
     }
 
     return () => {
-        document.removeEventListener('mousemove', handleMouseMove);
-        document.removeEventListener('mouseup', handleMouseUp);
+      document.removeEventListener('mousemove', handleMouseMove);
+      document.removeEventListener('mouseup', handleMouseUp);
     };
   }, [isDraggingPane, isDesktop]);
 
   // === MOBILE SWIPE LOGIC ===
   const handleTouchStart = (e) => setTouchStartY(e.targetTouches[0].clientY);
   const handleTouchEnd = (e) => {
-      if (!touchStartY) return;
-      const touchEndY = e.changedTouches[0].clientY;
-      const diff = touchStartY - touchEndY;
-      
-      if (diff > 50) setIsSheetExpanded(true);
-      else if (diff < -50) setIsSheetExpanded(false);
-      
-      setTouchStartY(null);
+    if (!touchStartY) return;
+    const touchEndY = e.changedTouches[0].clientY;
+    const diff = touchStartY - touchEndY;
+
+    if (diff > 50) setIsSheetExpanded(true);
+    else if (diff < -50) setIsSheetExpanded(false);
+
+    setTouchStartY(null);
   };
 
   const handleTabClick = (tab) => {
-      setActiveTab(tab);
-      if (!isDesktop && !isSheetExpanded) setIsSheetExpanded(true);
+    setActiveTab(tab);
+    if (!isDesktop && !isSheetExpanded) setIsSheetExpanded(true);
   };
 
   // === DRAG & DROP LOGIC ===
   const handleDragStart = (e, index) => {
-      setDraggedIdx(index);
-      e.dataTransfer.effectAllowed = "move";
+    setDraggedIdx(index);
+    e.dataTransfer.effectAllowed = 'move';
   };
   const handleDragEnter = (e, index) => setDragOverIdx(index);
   const handleDragEnd = () => {
-      setDraggedIdx(null);
-      setDragOverIdx(null);
+    setDraggedIdx(null);
+    setDragOverIdx(null);
   };
   const handleDrop = (e, dropIndex) => {
-      e.preventDefault();
-      if (draggedIdx === null || draggedIdx === dropIndex) {
-          handleDragEnd();
-          return;
-      }
-      reorderQueue(draggedIdx, dropIndex);
+    e.preventDefault();
+    if (draggedIdx === null || draggedIdx === dropIndex) {
       handleDragEnd();
+      return;
+    }
+    reorderQueue(draggedIdx, dropIndex);
+    handleDragEnd();
   };
 
   const handleLangToggle = () => {
-      setLyricLang(prev => prev === 'EN' ? 'RO' : prev === 'RO' ? 'JP' : 'EN');
+    if (availableLangs.length < 2) return;
+    const currentIdx = availableLangs.indexOf(activeLang);
+    const nextLang = availableLangs[(currentIdx + 1) % availableLangs.length];
+    setPreferredLang(nextLang);
+    try {
+      localStorage.setItem(LYRIC_LANG_STORAGE_KEY, nextLang);
+    } catch {
+      // ignore storage errors
+    }
   };
 
   if (!isOpen) return null;
 
   return (
-        <div className={`fixed inset-0 z-[100] bg-background-primary text-text-primary flex flex-col h-screen overflow-hidden transition-all duration-500 ${isDraggingPane ? 'cursor-col-resize' : ''}`}>
-          
-          {/* TOP NAV BAR */}
-          <div className="flex justify-between items-center px-4 lg:px-6 py-3 lg:py-4 border-b border-border shrink-0 bg-background-primary z-40 shadow-md">
-            
-            <button 
-                onClick={onClose} 
-                className="md:hidden flex items-center gap-1.5 text-text-secondary hover:text-text-primary transition-colors text-xs font-bold uppercase tracking-widest p-2 -ml-2"
-            >
-               <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M19 9l-7 7-7-7" />
-               </svg>
-               <span>Minimize</span>
-            </button>
-    
-            <button 
-                onClick={onToggle} 
-                className="hidden md:flex items-center gap-2 text-text-secondary hover:text-text-primary transition-colors text-sm font-bold uppercase tracking-widest"
-            >
-               <svg className="w-5 h-5 rotate-180" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M19 9l-7 7-7-7" />
-               </svg>
-               <span>Minimal View</span>
-            </button>
-    
-            <button 
-                onClick={onClose} 
-                className="hidden md:block p-2 text-text-secondary hover:text-text-primary transition-colors rounded-full hover:bg-background-hover" 
-                title="Close"
-            >
-               <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M6 18L18 6M6 6l12 12" />
-               </svg>
-            </button>
-          </div>
-    
-          <div className="flex-1 flex flex-col lg:flex-row w-full h-full min-h-0 relative overflow-hidden">
-            
-            {/* === LEFT COLUMN: PLAYER CONTROLS === */}
-            <div 
-                onClick={() => { if (!isDesktop && isSheetExpanded) setIsSheetExpanded(false); }}
-                style={isDesktop ? { width: `${leftWidth}%` } : {}} 
-                className={`w-full flex-1 lg:flex-none flex flex-col justify-center px-6 lg:px-12 py-4 pb-20 lg:pb-8 bg-background-primary z-10 transition-none lg:border-r border-border overflow-y-auto scrollbar-none ${!isDesktop && isSheetExpanded ? 'cursor-pointer' : ''}`}
-            >
-              <div className="w-full max-w-md mx-auto flex flex-col pointer-events-auto">
-                
-                <div className="hidden sm:flex flex-wrap items-center gap-2 mb-4 lg:mb-6">
-                    <span className="px-2 py-1 bg-background-secondary text-text-secondary text-[10px] font-bold tracking-widest rounded-sm border border-border">LISTEN</span>
-                    {song?.song_type && <span className="px-2 py-1 bg-accent-primary/20 text-accent-primary text-[10px] font-bold tracking-widest rounded-sm border border-accent-primary/30">{song.song_type}</span>}
-                </div>
-    
-                <div className="w-full aspect-square rounded-2xl shadow-2xl overflow-hidden ring-1 ring-border mb-6 shrink-0 lg:mb-8 mx-auto">
-                  <img src={getMediaUrl(song?.cover_path)} className="w-full h-full object-cover" alt={song?.title} />
-                </div>
-    
-                <div className="flex items-center justify-between gap-4 mb-6">
-                    <div className="flex-1 min-w-0 text-left">
-                        <h1 className="text-2xl lg:text-3xl font-black truncate text-text-primary">{song?.title}</h1>
-                        <p className="text-text-secondary text-base mt-1 truncate">{song?.artist}</p>
-                    </div>
-                    <div className="flex lg:hidden items-center shrink-0">
-                        <OptionsMenu song={song} className="p-2 bg-background-secondary rounded-full" />
-                    </div>
-                </div>
-    
-                <div className="mb-6 lg:mb-8 shrink-0">
-                    <ProgressBar variant="fullscreen" />
-                </div>
-    
-                {/* --- PLAYBACK CONTROLS (Unified Pill) --- */}
-            <div className="flex items-center justify-center w-full max-w-[95%] sm:max-w-md mx-auto mb-4">
-                <MediaControllers variant="utility" songId={song?.id} />
+    <div className={`fixed inset-0 z-[100] bg-background-primary text-text-primary flex flex-col h-screen overflow-hidden transition-all duration-500 ${isDraggingPane ? 'cursor-col-resize' : ''}`}>
+
+      {/* TOP NAV BAR */}
+      <div className="flex justify-between items-center px-4 lg:px-6 py-3 lg:py-4 border-b border-border shrink-0 bg-background-primary z-40 shadow-md">
+
+        <button
+          onClick={onClose}
+          className="md:hidden flex items-center gap-1.5 text-text-secondary hover:text-text-primary transition-colors text-xs font-bold uppercase tracking-widest p-2 -ml-2"
+        >
+          <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M19 9l-7 7-7-7" />
+          </svg>
+          <span>Minimize</span>
+        </button>
+
+        <button
+          onClick={onToggle}
+          className="hidden md:flex items-center gap-2 text-text-secondary hover:text-text-primary transition-colors text-sm font-bold uppercase tracking-widest"
+        >
+          <svg className="w-5 h-5 rotate-180" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M19 9l-7 7-7-7" />
+          </svg>
+          <span>Minimal View</span>
+        </button>
+
+        <button
+          onClick={onClose}
+          className="hidden md:block p-2 text-text-secondary hover:text-text-primary transition-colors rounded-full hover:bg-background-hover"
+          title="Close"
+        >
+          <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M6 18L18 6M6 6l12 12" />
+          </svg>
+        </button>
+      </div>
+
+      <div className="flex-1 flex flex-col lg:flex-row w-full h-full min-h-0 relative overflow-hidden">
+
+        {/* === LEFT COLUMN: PLAYER CONTROLS === */}
+        <div
+          onClick={() => { if (!isDesktop && isSheetExpanded) setIsSheetExpanded(false); }}
+          style={isDesktop ? { width: `${leftWidth}%` } : {}}
+          className={`w-full flex-1 lg:flex-none flex flex-col justify-center px-6 lg:px-12 py-4 pb-20 lg:pb-8 bg-background-primary z-10 transition-none lg:border-r border-border overflow-y-auto scrollbar-none ${!isDesktop && isSheetExpanded ? 'cursor-pointer' : ''}`}
+        >
+          <div className="w-full max-w-md mx-auto flex flex-col pointer-events-auto">
+
+            <div className="hidden sm:flex flex-wrap items-center gap-2 mb-4 lg:mb-6">
+              <span className="px-2 py-1 bg-background-secondary text-text-secondary text-[10px] font-bold tracking-widest rounded-sm border border-border">LISTEN</span>
+              {themeBadge && (
+                <span className="px-2 py-1 bg-accent-primary/20 text-accent-primary text-[10px] font-bold tracking-widest rounded-sm border border-accent-primary/30">
+                  {themeBadge}
+                </span>
+              )}
             </div>
-    
-                
-    
+
+            <div className="w-full aspect-square rounded-2xl shadow-2xl overflow-hidden ring-1 ring-border mb-6 shrink-0 lg:mb-8 mx-auto">
+              <img src={getMediaUrl(song?.cover_path)} className="w-full h-full object-cover" alt={song?.title} />
+            </div>
+
+            <div className="flex items-center justify-between gap-4 mb-6">
+              <div className="flex-1 min-w-0 text-left">
+                <h1 className="text-2xl lg:text-3xl font-black truncate text-text-primary">{song?.title}</h1>
+                <p className="text-text-secondary text-base mt-1 truncate" title={artistLabel}>{artistLabel}</p>
+              </div>
+              <div className="flex lg:hidden items-center shrink-0">
+                <OptionsMenu song={song} className="p-2 bg-background-secondary rounded-full" />
               </div>
             </div>
-    
-            {/* === THE DRAG RESIZER BAR (Desktop Only) === */}
-            <div 
-                onMouseDown={() => setIsDraggingPane(true)}
-                className="hidden lg:flex w-2 bg-transparent hover:bg-accent-primary/50 cursor-col-resize z-50 transition-colors shrink-0 items-center justify-center group"
-            >
-                <div className="h-12 w-1 rounded-full bg-border group-hover:bg-text-secondary transition-colors"></div>
+
+            <div className="mb-6 lg:mb-8 shrink-0">
+              <ProgressBar variant="fullscreen" />
             </div>
-    
-            {/* === RIGHT / BOTTOM COLUMN: UTILITY SHEET === */}
-            <div 
-                className={`
-                    absolute lg:relative w-full lg:flex-1 h-[85vh] lg:h-full flex flex-col z-50 
-                    bg-background-secondary/95 lg:bg-background-secondary backdrop-blur-3xl lg:backdrop-blur-none
-                    rounded-t-3xl lg:rounded-none shadow-[0_-10px_40px_rgba(0,0,0,0.5)] lg:shadow-none
-                    border-t border-border lg:border-none transition-transform duration-500 ease-out
-                    ${isDesktop ? 'translate-y-0' : isSheetExpanded ? 'translate-y-[15vh]' : 'translate-y-[calc(85vh-40px)]'}
-                `}
-            >
-                
-                {/* Sheet Handle (Mobile Only) */}
-                <div 
-                    className="w-full flex lg:hidden justify-center py-3 cursor-grab active:cursor-grabbing touch-none"
-                    onTouchStart={handleTouchStart}
-                    onTouchEnd={handleTouchEnd}
-                    onClick={() => setIsSheetExpanded(!isSheetExpanded)}
-                >
-                    <div className="w-12 h-1.5 rounded-full bg-border hover:bg-text-muted transition-colors" />
-                </div>
-    
-                {/* Tab Header */}
-                <div className="flex justify-between px-4 lg:px-8 pb-3 lg:pb-4 lg:pt-8 border-b border-border shrink-0 z-20">
-                    <div className="flex gap-6 lg:gap-8 w-full justify-center lg:justify-start relative">
-                        <button 
-                            onClick={() => handleTabClick('queue')} 
-                            className={`text-xs lg:text-sm font-bold tracking-widest uppercase transition-all pb-1 border-b-2 px-2 ${activeTab === 'queue' ? 'text-text-primary border-accent-primary' : 'text-text-muted border-transparent hover:text-text-primary'}`}
-                        >
-                            Play Queue
-                        </button>
-                        <button 
-                            onClick={() => handleTabClick('lyrics')} 
-                            className={`text-xs lg:text-sm font-bold tracking-widest uppercase transition-all pb-1 border-b-2 px-2 ${activeTab === 'lyrics' ? 'text-text-primary border-accent-primary' : 'text-text-muted border-transparent hover:text-text-primary'}`}
-                        >
-                            Lyrics
-                        </button>
-    
-                        {activeTab === 'lyrics' && lyrics.length > 0 && (
-                            <div className="absolute right-0 top-0 bottom-0 flex items-center pr-2">
-                                <button onClick={handleLangToggle} className="px-3 py-1 bg-background-primary border border-border rounded-full hover:bg-background-hover transition-all text-[10px] font-bold tracking-widest text-text-primary shadow-sm">
-                                    {lyricLang}
-                                </button>
-                            </div>
-                        )}
-                    </div>
-                </div>
-    
-                {/* Scrollable Content Area */}
-                <div className={`flex-1 overflow-y-auto scrollbar-none ${!isDesktop && !isSheetExpanded ? 'pointer-events-none opacity-0' : 'pointer-events-auto opacity-100'} transition-opacity duration-300`}>
-                    
-                    <div className="px-2 md:px-4 lg:px-8 py-4 lg:py-6 pb-32 lg:pb-24">
-                        
-                        {activeTab === 'queue' && (
-                            <div className="flex flex-col gap-1">
-                                {queue.map((track, index) => {
-                                    const isCurrent = index === currentIndex;
-                                    const hasPlayed = index < currentIndex;
-                                    
-                                    return (
-                                        <div 
-                                            key={`${track.id}-${index}`} 
-                                            draggable={isDesktop} 
-                                            onDragStart={(e) => handleDragStart(e, index)}
-                                            onDragEnter={(e) => handleDragEnter(e, index)}
-                                            onDragEnd={handleDragEnd}
-                                            onDragOver={(e) => e.preventDefault()}
-                                            onDrop={(e) => handleDrop(e, index)}
-                                            onClick={() => playQueue(queue, index)} 
-                                            className={`flex items-center gap-3 lg:gap-4 p-2 lg:p-3 rounded-lg group transition-all duration-300 ${isDesktop ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer'} ${
-                                                dragOverIdx === index ? 'border border-accent-primary bg-background-hover' : 
-                                                isCurrent ? 'bg-background-active border border-transparent shadow-md' : 'bg-transparent border border-transparent hover:bg-background-hover'
-                                            } ${hasPlayed ? 'opacity-50 hover:opacity-100' : ''}`}
-                                        >
-                                            <div className="w-6 flex justify-center text-[10px] lg:text-xs font-bold text-text-muted shrink-0">
-                                                {isCurrent && isPlaying ? (
-                                                    <svg className="w-4 h-4 text-accent-primary" fill="currentColor" viewBox="0 0 24 24"><path d="M13 5h3v14h-3V5zM6 9h3v10H6V9zm14-2h-3v12h3V7z"/></svg>
-                                                ) : index + 1}
-                                            </div>
-                                            
-                                            <img src={getMediaUrl(track?.cover_path)} className="w-10 h-10 lg:w-12 lg:h-12 rounded-md object-cover shadow-sm pointer-events-none shrink-0" alt="" />
-                                            
-                                            <div className="flex-1 min-w-0 pr-2">
-                                                <h4 className={`text-xs lg:text-sm font-bold truncate transition-colors ${isCurrent ? 'text-accent-primary' : 'text-text-primary'}`}>{track?.title}</h4>
-                                                <p className="text-[10px] lg:text-xs text-text-secondary truncate mt-0.5">{track?.artist}</p>
-                                            </div>
-                                        </div>
-                                    );
-                                })}
-                            </div>
-                        )}
-    
-                        {activeTab === 'lyrics' && (
-                            <div className="w-full">
-                                {lyrics.length > 0 ? (
-                                    (isDesktop || isSheetExpanded) ? (
-                                        <LiveLyrics lyrics={lyrics} language={lyricLang} />
-                                    ) : null
-                                ) : (
-                                    <div className="flex h-[300px] items-center justify-center text-text-muted text-xs lg:text-sm font-bold tracking-widest uppercase text-center px-4">
-                                        No Lyrics Available
-                                    </div>
-                                )}
-                            </div>
-                        )}
-                    </div>
-                </div>
+
+            {/* --- PLAYBACK CONTROLS (Unified Pill) --- */}
+            <div className="flex items-center justify-center w-full max-w-[95%] sm:max-w-md mx-auto mb-4">
+              <MediaControllers variant="utility" songId={song?.id} />
             </div>
-    
+
           </div>
         </div>
-      );
+
+        {/* === THE DRAG RESIZER BAR (Desktop Only) === */}
+        <div
+          onMouseDown={() => setIsDraggingPane(true)}
+          className="hidden lg:flex w-2 bg-transparent hover:bg-accent-primary/50 cursor-col-resize z-50 transition-colors shrink-0 items-center justify-center group"
+        >
+          <div className="h-12 w-1 rounded-full bg-border group-hover:bg-text-secondary transition-colors"></div>
+        </div>
+
+        {/* === RIGHT / BOTTOM COLUMN: UTILITY SHEET === */}
+        <div
+          className={`
+            absolute lg:relative w-full lg:flex-1 h-[85vh] lg:h-full flex flex-col z-50 
+            bg-background-secondary/95 lg:bg-background-secondary backdrop-blur-3xl lg:backdrop-blur-none
+            rounded-t-3xl lg:rounded-none shadow-[0_-10px_40px_rgba(0,0,0,0.5)] lg:shadow-none
+            border-t border-border lg:border-none transition-transform duration-500 ease-out
+            ${isDesktop ? 'translate-y-0' : isSheetExpanded ? 'translate-y-[15vh]' : 'translate-y-[calc(85vh-40px)]'}
+          `}
+        >
+
+          {/* Sheet Handle (Mobile Only) */}
+          <div
+            className="w-full flex lg:hidden justify-center py-3 cursor-grab active:cursor-grabbing touch-none"
+            onTouchStart={handleTouchStart}
+            onTouchEnd={handleTouchEnd}
+            onClick={() => setIsSheetExpanded(!isSheetExpanded)}
+          >
+            <div className="w-12 h-1.5 rounded-full bg-border hover:bg-text-muted transition-colors" />
+          </div>
+
+          {/* Tab Header */}
+          <div className="flex justify-between px-4 lg:px-8 pb-3 lg:pb-4 lg:pt-8 border-b border-border shrink-0 z-20">
+            <div className="flex gap-6 lg:gap-8 w-full justify-center lg:justify-start relative">
+              <button
+                onClick={() => handleTabClick('queue')}
+                className={`text-xs lg:text-sm font-bold tracking-widest uppercase transition-all pb-1 border-b-2 px-2 ${activeTab === 'queue' ? 'text-text-primary border-accent-primary' : 'text-text-muted border-transparent hover:text-text-primary'}`}
+              >
+                Play Queue
+              </button>
+              <button
+                onClick={() => handleTabClick('lyrics')}
+                className={`text-xs lg:text-sm font-bold tracking-widest uppercase transition-all pb-1 border-b-2 px-2 ${activeTab === 'lyrics' ? 'text-text-primary border-accent-primary' : 'text-text-muted border-transparent hover:text-text-primary'}`}
+              >
+                Lyrics
+              </button>
+
+              {activeTab === 'lyrics' && availableLangs.length > 1 && (
+                <div className="absolute right-0 top-0 bottom-0 flex items-center pr-2">
+                  <button
+                    onClick={handleLangToggle}
+                    title={`Switch Lyrics Script (${availableLangs.join(' / ')})`}
+                    className="px-3 py-1 bg-background-primary border border-border rounded-full hover:bg-background-hover transition-all text-[10px] font-bold tracking-widest text-text-primary shadow-sm"
+                  >
+                    {activeLang}
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Scrollable Content Area */}
+          <div className={`flex-1 overflow-y-auto scrollbar-none ${!isDesktop && !isSheetExpanded ? 'pointer-events-none opacity-0' : 'pointer-events-auto opacity-100'} transition-opacity duration-300`}>
+
+            <div className="px-2 md:px-4 lg:px-8 py-4 lg:py-6 pb-32 lg:pb-24">
+
+              {activeTab === 'queue' && (
+                <div className="flex flex-col gap-1">
+                  {queue.map((track, index) => {
+                    const isCurrent = index === currentIndex;
+                    const hasPlayed = index < currentIndex;
+                    const trackArtists = formatArtists(track);
+
+                    return (
+                      <div
+                        key={`${track.id}-${index}`}
+                        draggable={isDesktop}
+                        onDragStart={(e) => handleDragStart(e, index)}
+                        onDragEnter={(e) => handleDragEnter(e, index)}
+                        onDragEnd={handleDragEnd}
+                        onDragOver={(e) => e.preventDefault()}
+                        onDrop={(e) => handleDrop(e, index)}
+                        onClick={() => playQueue(queue, index)}
+                        className={`flex items-center gap-3 lg:gap-4 p-2 lg:p-3 rounded-lg group transition-all duration-300 ${isDesktop ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer'} ${
+                          dragOverIdx === index ? 'border border-accent-primary bg-background-hover' :
+                          isCurrent ? 'bg-background-active border border-transparent shadow-md' : 'bg-transparent border border-transparent hover:bg-background-hover'
+                        } ${hasPlayed ? 'opacity-50 hover:opacity-100' : ''}`}
+                      >
+                        <div className="w-6 flex justify-center text-[10px] lg:text-xs font-bold text-text-muted shrink-0">
+                          {isCurrent && isPlaying ? (
+                            <svg className="w-4 h-4 text-accent-primary" fill="currentColor" viewBox="0 0 24 24"><path d="M13 5h3v14h-3V5zM6 9h3v10H6V9zm14-2h-3v12h3V7z" /></svg>
+                          ) : index + 1}
+                        </div>
+
+                        <img src={getMediaUrl(track?.cover_path)} className="w-10 h-10 lg:w-12 lg:h-12 rounded-md object-cover shadow-sm pointer-events-none shrink-0" alt="" />
+
+                        <div className="flex-1 min-w-0 pr-2">
+                          <h4 className={`text-xs lg:text-sm font-bold truncate transition-colors ${isCurrent ? 'text-accent-primary' : 'text-text-primary'}`}>{track?.title}</h4>
+                          <p className="text-[10px] lg:text-xs text-text-secondary truncate mt-0.5">{trackArtists}</p>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              {activeTab === 'lyrics' && (
+                <div className="w-full">
+                  {lyrics.length > 0 ? (
+                    (isDesktop || isSheetExpanded) ? (
+                      <LiveLyrics lyrics={lyrics} language={activeLang || preferredLang} />
+                    ) : null
+                  ) : (
+                    <div className="flex h-[300px] items-center justify-center text-text-muted text-xs lg:text-sm font-bold tracking-widest uppercase text-center px-4">
+                      No Lyrics Available
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+
+      </div>
+    </div>
+  );
 };
 
 export default FullscreenUtilityView;
