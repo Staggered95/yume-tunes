@@ -2,6 +2,10 @@ import { spawn } from 'child_process';
 import fs from 'fs';
 import fsp from 'fs/promises';
 import path from 'path';
+import { fileURLToPath } from 'url';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const REPO_ROOT = path.resolve(__dirname, '../..');
 
 const REJECT_PATTERNS = [
     /\b(cover|covered by|fandub|amv|reaction|mashup)\b/i,
@@ -13,6 +17,78 @@ const REJECT_PATTERNS = [
     /\b(english[\s-]?ver|eng[\s-]?ver|english cover|spanish|russian|indonesian)\b/i,
     /弾いてみた|歌ってみた|ピアノ|カラオケ|オフボーカル/,
 ];
+
+const FAN_UPLOAD_PENALTY_RX =
+    /\b(lyrics?|romaji|kanji|eng(?:lish)?\s*sub|sub\s*esp|sub\s*indo|color\s*coded|mad)\b|歌詞|和訳/i;
+
+
+const TITLE_BOILERPLATE = new Set([
+    'official', 'audio', 'video', 'mv', 'pv', 'full', 'ver', 'version', 'cv',
+    'feat', 'ft', 'op', 'ed', 'opening', 'ending', 'theme', 'ost', 'insert',
+    'song', 'character', 'tv', 'anime', 'hd', 'hq', 'topic', 'music', 'single',
+    'album', 'size', 'edit', 'with', 'lyrics', 'lyric', 'romaji', 'kanji',
+]);
+
+function evaluateTitleMatch(rawTitle, song, artists, anime) {
+    const titleTargets = [song.title, song.titleNative]
+        .filter(Boolean)
+        .map(normalizeText)
+        .filter(Boolean);
+
+    if (titleTargets.length === 0) {
+        return { delta: 0, exact: false, reason: null };
+    }
+
+    const allowedTokens = new Set(TITLE_BOILERPLATE);
+    const contextStrings = [
+        ...artists.flatMap((a) => [a?.name, a?.nameNative, a?.asCharacter]),
+        anime?.title,
+        anime?.titleEnglish,
+    ].filter(Boolean);
+
+    for (const s of contextStrings) {
+        for (const tok of normalizeText(s).split(' ')) {
+            if (tok) allowedTokens.add(tok);
+        }
+    }
+
+    // Split YT title into phrase segments (e.g. "Re:Zero ED6 - Wishing (Full)" -> ["Re:Zero ED6", "Wishing", "Full"])
+    const segments = rawTitle
+        .split(/[-–—|\/\(\)\[\]【】「」『』]+/)
+        .map(normalizeText)
+        .filter(Boolean);
+
+    // 1. Exact segment match (best case: e.g. "Wishing" or "「Wishing」/ レム(CV:水瀬いのり)")
+    for (const seg of segments) {
+        if (titleTargets.includes(seg)) {
+            return { delta: 30, exact: true, reason: 'exact title match (+30)' };
+        }
+    }
+
+    // 2. Segment matches once artist/anime/boilerplate words are stripped (e.g. "Inori Minase Wishing Full")
+    for (const seg of segments) {
+        for (const target of titleTargets) {
+            if (!seg.includes(target)) continue;
+            const targetWords = new Set(target.split(' '));
+            const leftover = seg
+                .split(' ')
+                .filter((w) => w && !targetWords.has(w) && !allowedTokens.has(w) && !/^(op|ed|in)?\d+$/.test(w));
+
+            if (leftover.length === 0) {
+                return { delta: 25, exact: true, reason: 'clean title match (+25)' };
+            }
+            // Extra unexplained words inside the same phrase (e.g. "Well Wishing Word" -> ["well", "word"])
+            return {
+                delta: -30,
+                exact: false,
+                reason: `title mismatch extra words: ${leftover.join(', ')} (-30)`,
+            };
+        }
+    }
+
+    return { delta: -20, exact: false, reason: 'no title match (-20)' };
+}
+
 
 function execCmd(bin, args) {
     return new Promise((resolve, reject) => {
@@ -32,47 +108,93 @@ function execCmd(bin, args) {
 
 export function resolveYtDlpBin() {
     if (process.env.YTDLP_BIN) return process.env.YTDLP_BIN;
-    const localVenv = path.resolve(process.cwd(), 'scripts/.venv/bin/yt-dlp');
+    const localVenv = path.join(REPO_ROOT, 'scripts/.venv/bin/yt-dlp');
     if (fs.existsSync(localVenv)) return localVenv;
     return 'yt-dlp';
 }
 
-export async function verifyBinaries() {
+export async function checkTools() {
     const ytdlp = resolveYtDlpBin();
-    await execCmd(ytdlp, ['--version']);
-    await execCmd('ffmpeg', ['-version']);
-    await execCmd('ffprobe', ['-version']);
-    return ytdlp;
+    const checks = [
+        {
+            name: 'yt-dlp',
+            bin: ytdlp,
+            args: ['--version'],
+            hint: 'Run ./scripts/ingest.sh --setup (or sudo pacman -S yt-dlp)',
+        },
+        {
+            name: 'ffmpeg',
+            bin: 'ffmpeg',
+            args: ['-version'],
+            hint: 'Install with: sudo pacman -S ffmpeg',
+        },
+        {
+            name: 'ffprobe',
+            bin: 'ffprobe',
+            args: ['-version'],
+            hint: 'Install with: sudo pacman -S ffmpeg',
+        },
+    ];
+
+    const results = [];
+    for (const tool of checks) {
+        try {
+            const { stdout } = await execCmd(tool.bin, tool.args);
+            const versionLine = stdout.split('\n')[0]?.trim() || 'ok';
+            results.push({ ...tool, ok: true, version: versionLine });
+        } catch (err) {
+            results.push({ ...tool, ok: false, error: err.message });
+        }
+    }
+
+    return {
+        ok: results.every((r) => r.ok),
+        ytdlpBin: ytdlp,
+        tools: results,
+    };
+}
+
+export async function verifyBinaries() {
+    const report = await checkTools();
+    if (!report.ok) {
+        const missing = report.tools
+            .filter((t) => !t.ok)
+            .map((t) => `  - ${t.name}: missing (${t.hint})`)
+            .join('\n');
+        throw new Error(`Required binaries not found:\n${missing}`);
+    }
+    return report.ytdlpBin;
 }
 
 function normalizeText(str = '') {
     return str.toLowerCase().replace(/[^a-z0-9\u3040-\u30ff\u4e00-\u9faf]+/g, ' ').trim();
 }
 
-export function scoreCandidate(item, song, artists, referenceDuration) {
+export function scoreCandidate(item, song, artists, referenceDuration, anime = null) {
     const title = item.title || '';
     const channel = item.channel || item.uploader || '';
     const duration = Number(item.duration) || 0;
     const reasons = [];
 
     if (item.live_status === 'is_live' || item.live_status === 'is_upcoming') {
-        return { score: -999, rejected: true, reasons: ['live/upcoming'] };
+        return { score: -999, rejected: true, isTopic: false, exactTitle: false, reasons: ['live/upcoming'] };
     }
 
     if (duration < 110 || duration > 480) {
-        return { score: -999, rejected: true, reasons: [`duration ${duration}s out of range`] };
+        return { score: -999, rejected: true, isTopic: false, exactTitle: false, reasons: [`duration ${duration}s out of range`] };
     }
 
     for (const rx of REJECT_PATTERNS) {
         if (rx.test(title)) {
-            return { score: -999, rejected: true, reasons: [`matched reject pattern ${rx}`] };
+            return { score: -999, rejected: true, isTopic: false, exactTitle: false, reasons: [`matched reject pattern ${rx}`] };
         }
     }
 
     let score = 0;
+    const isTopic = /\s-\sTopic$/i.test(channel);
 
     // YouTube Music auto-generated official audio channels ("Artist - Topic")
-    if (/\s-\sTopic$/i.test(channel)) {
+    if (isTopic) {
         score += 45;
         reasons.push('Topic channel (+45)');
     } else if (/official|vevo|records|music/i.test(channel)) {
@@ -80,22 +202,28 @@ export function scoreCandidate(item, song, artists, referenceDuration) {
         reasons.push('official channel (+15)');
     }
 
-    // Artist name match in channel or title
-    const primary = artists[0];
-    const normChannel = normalizeText(channel);
-    const normTitle = normalizeText(title);
-    const artistTokens = [primary?.name, primary?.nameNative].filter(Boolean).map(normalizeText);
-    if (artistTokens.some((tok) => tok && (normChannel.includes(tok) || normTitle.includes(tok)))) {
-        score += 20;
-        reasons.push('artist match (+20)');
+    // Penalize fan lyric/sub re-uploads so official audio wins
+    if (!isTopic && FAN_UPLOAD_PENALTY_RX.test(title)) {
+        score -= 25;
+        reasons.push('fan lyrics/sub upload (-25)');
     }
 
-    // Song title match
-    const titleTokens = [song.title, song.titleNative].filter(Boolean).map(normalizeText);
-    if (titleTokens.some((tok) => tok && normTitle.includes(tok))) {
+    // Artist or character match in channel or title
+    const normChannel = normalizeText(channel);
+    const normTitle = normalizeText(title);
+    const artistTokens = artists
+        .flatMap((a) => [a?.name, a?.nameNative, a?.asCharacter])
+        .filter(Boolean)
+        .map(normalizeText);
+    if (artistTokens.some((tok) => tok && (normChannel.includes(tok) || normTitle.includes(tok)))) {
         score += 20;
-        reasons.push('title match (+20)');
+        reasons.push('artist/character match (+20)');
     }
+
+    // Phrase-aware song title match
+    const titleEval = evaluateTitleMatch(title, song, artists, anime);
+    score += titleEval.delta;
+    if (titleEval.reason) reasons.push(titleEval.reason);
 
     // Duration alignment against LRCLIB reference
     if (referenceDuration) {
@@ -118,7 +246,7 @@ export function scoreCandidate(item, song, artists, referenceDuration) {
         reasons.push('typical full-song length (+10)');
     }
 
-    return { score, rejected: false, reasons };
+    return { score, rejected: false, isTopic, exactTitle: titleEval.exact, reasons };
 }
 
 async function runYtSearch(ytdlpBin, query, limit = 8) {
@@ -150,31 +278,48 @@ async function runYtSearch(ytdlpBin, query, limit = 8) {
         .filter(Boolean);
 }
 
-export async function findBestYouTubeCandidates(ytdlpBin, song, artists, referenceDuration) {
+export async function findBestYouTubeCandidates(ytdlpBin, song, artists, referenceDuration, anime = null) {
     const primary = artists[0];
-    const queries = [
-        `${primary?.name || ''} ${song.title}`.trim(),
-    ];
+    const querySet = new Set();
 
-    if (song.titleNative && song.titleNative !== song.title) {
-        queries.push(`${primary?.nameNative || primary?.name || ''} ${song.titleNative}`.trim());
+    const shortAnime = (anime?.titleEnglish || anime?.title || '').split(/[:\-–—]/)[0].trim();
+    const isShortTitle = normalizeText(song.title).split(' ').length <= 1;
+
+    // Character song or short 1-word title: anchor with character / anime first
+    if (primary?.asCharacter) {
+        querySet.add(`${primary.asCharacter} ${primary.name} ${song.title}`.trim());
+    }
+    if (isShortTitle && shortAnime) {
+        querySet.add(`${shortAnime} ${song.title} ${primary?.name || ''}`.trim());
     }
 
+    const romajiQuery = `${primary?.name || ''} ${song.title}`.trim();
+    if (romajiQuery) querySet.add(romajiQuery);
+
+    const nativeQuery = `${primary?.nameNative || primary?.name || ''} ${song.titleNative || song.title}`.trim();
+    if (nativeQuery) querySet.add(nativeQuery);
+
+    const topicQuery = `${primary?.asCharacter || primary?.name || ''} ${song.title} Topic`.trim();
+    if (topicQuery) querySet.add(topicQuery);
+
+    const queries = [...querySet];
     const seenIds = new Set();
     const candidates = [];
 
-    for (let i = 0; i < queries.length; i++) {
-        const raw = await runYtSearch(ytdlpBin, queries[i], 8);
+    for (const q of queries) {
+        const raw = await runYtSearch(ytdlpBin, q, 8);
         for (const item of raw) {
             if (!item.id || seenIds.has(item.id)) continue;
             seenIds.add(item.id);
-            const evaluation = scoreCandidate(item, song, artists, referenceDuration);
+            const evaluation = scoreCandidate(item, song, artists, referenceDuration, anime);
             candidates.push({ ...item, ...evaluation });
         }
 
-        // Skip secondary Japanese query if we already have a high-confidence match
-        const bestSoFar = candidates.filter((c) => !c.rejected).sort((a, b) => b.score - a.score)[0];
-        if (bestSoFar && bestSoFar.score >= 75) break;
+        // Only stop early if we locked onto an official Topic track with an exact title match
+        const bestSoFar = candidates
+            .filter((c) => !c.rejected)
+            .sort((a, b) => b.score - a.score)[0];
+        if (bestSoFar && bestSoFar.isTopic && bestSoFar.exactTitle && bestSoFar.score >= 95) break;
     }
 
     return candidates.sort((a, b) => b.score - a.score);

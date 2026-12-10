@@ -1,4 +1,4 @@
-import { eq, asc, min, count, sql } from 'drizzle-orm';
+import { eq, asc, count, sql } from 'drizzle-orm';
 import { db } from '../config/db.js';
 import { animes, songs } from '../models/schema.js';
 import { logger } from '../utils/logger.js';
@@ -21,25 +21,36 @@ const getAllAnime = async (req, res) => {
     try {
         const rows = await db
             .select({
+                id: animes.id,
                 title: animes.title,
-                id: min(animes.id),
+                title_english: animes.titleEnglish,
+                cover_path: animes.coverPath,
+                format: animes.format,
+                release_year: animes.releaseYear,
+                series_slug: animes.seriesSlug,
                 track_count: count(songs.id),
                 collage_covers: sql`(
                     SELECT array_agg(cover_path)
                     FROM (
                         SELECT ${songs.coverPath}
                         FROM ${songs}
-                        WHERE ${songs.animeId} IN (
-                            SELECT a2.id FROM animes a2 WHERE a2.title = ${animes.title}
-                        )
-                        AND ${songs.coverPath} IS NOT NULL
+                        WHERE ${songs.animeId} = ${animes.id}
+                          AND ${songs.coverPath} IS NOT NULL
                         LIMIT 4
                     ) sub
                 )`,
             })
             .from(animes)
             .leftJoin(songs, eq(songs.animeId, animes.id))
-            .groupBy(animes.title)
+            .groupBy(
+                animes.id,
+                animes.title,
+                animes.titleEnglish,
+                animes.coverPath,
+                animes.format,
+                animes.releaseYear,
+                animes.seriesSlug
+            )
             .orderBy(asc(animes.title))
             .limit(limit)
             .offset(offset);

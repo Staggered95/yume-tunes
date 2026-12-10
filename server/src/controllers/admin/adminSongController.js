@@ -21,9 +21,10 @@ cloudinary.config({
 
 async function uploadCoverToCloudinary(file, optimize = false) {
     const folder = process.env.NODE_ENV === 'production' ? 'covers' : 'dev_covers';
+    const baseName = file.originalname.split('.')[0].replace(/\s+/g, '_');
     const options = {
         folder,
-        public_id: file.originalname.split('.')[0].replace(/\s+/g, '_'),
+        public_id: `${baseName}_${Date.now()}`,
         ...(optimize && {
             format: 'webp',
             transformation: [
@@ -36,6 +37,19 @@ async function uploadCoverToCloudinary(file, optimize = false) {
     const result = await cloudinary.uploader.upload(file.path, options);
     await deleteMedia(file.path);
     return result.secure_url;
+}
+
+async function deleteCoverIfUnused(coverPath) {
+    if (!coverPath) return false;
+    const [[otherSong], [otherAnime]] = await Promise.all([
+        db.select({ id: songs.id }).from(songs).where(eq(songs.coverPath, coverPath)).limit(1),
+        db.select({ id: animes.id }).from(animes).where(eq(animes.coverPath, coverPath)).limit(1),
+    ]);
+    if (!otherSong && !otherAnime) {
+        await deleteMedia(coverPath);
+        return true;
+    }
+    return false;
 }
 
 export const getAllSongs = async (req, res) => {
@@ -216,6 +230,10 @@ export const updateSong = async (req, res) => {
             }
         });
 
+        if (req.files?.['cover_image'] && currentSong.coverPath && currentSong.coverPath !== coverPath) {
+            await deleteCoverIfUnused(currentSong.coverPath);
+        }
+
         logger.info({ songId, title, adminId: req.user?.id }, 'Song updated');
         res.status(200).json({ success: true, message: 'Song updated successfully' });
     } catch (err) {
@@ -248,9 +266,9 @@ export const deleteSong = async (req, res) => {
             shouldDeleteCover = !otherSong && !otherAnime;
         }
 
-        await Promise.all([
+        const [, deletedCover] = await Promise.all([
             deleteMedia(currentSong.filePath),
-            shouldDeleteCover ? deleteMedia(currentSong.coverPath) : Promise.resolve(),
+            deleteCoverIfUnused(currentSong.coverPath),
         ]);
 
         logger.info({ songId, deletedCover: shouldDeleteCover, adminId: req.user?.id }, 'Song deleted');

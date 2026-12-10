@@ -5,19 +5,48 @@ import os from 'os';
 import path from 'path';
 import readline from 'readline/promises';
 import { stdin as input, stdout as output } from 'process';
+import { fileURLToPath } from 'url';
 import { searchAnime } from './animethemes.mjs';
 import { lookupLrclib } from './lrclib.mjs';
 import {
-    verifyBinaries,
+    checkTools,
     findBestYouTubeCandidates,
     downloadAndNormalize,
 } from './audio.mjs';
 
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const REPO_ROOT = path.resolve(__dirname, '../..');
+const DEFAULT_LOCAL_URL = 'http://localhost:5000';
+const DEFAULT_PROD_URL = 'https://yumetunes.duckdns.org/api';
 const MIN_AUTO_SCORE = 35;
 
+function printHelp() {
+    console.log(`
+YumeTunes Ingestion CLI
+
+Usage:
+  ./scripts/ingest.sh [options]
+
+Options:
+  --anime <query>    Start interactive mode with an initial anime search
+  --batch <file>     Non-interactive batch ingest from a newline-separated file
+  --dry-run          Search + LRCLIB + YouTube scoring only (no download/upload)
+  --prod             Target production API (${process.env.INGEST_PROD_URL || DEFAULT_PROD_URL})
+  --local            Target local API (${DEFAULT_LOCAL_URL})
+  --url <url>        Target a custom API base URL
+  --check            Verify binaries, .env config, and API auth, then exit
+  -v, --verbose      Print top YouTube candidates and scoring reasons
+  -h, --help         Show this help message
+
+Wrapper-only commands (via ./scripts/ingest.sh):
+  --setup            Create scripts/.venv and install yt-dlp
+  --update-ytdlp     Upgrade yt-dlp inside scripts/.venv
+`.trim());
+}
+
 function loadDotEnv() {
-    const envPath = path.resolve(process.cwd(), '.env');
-    if (!fs.existsSync(envPath)) return;
+    const envPath = path.join(REPO_ROOT, '.env');
+    if (!fs.existsSync(envPath)) return false;
     const lines = fs.readFileSync(envPath, 'utf8').split('\n');
     for (const raw of lines) {
         const line = raw.trim();
@@ -31,22 +60,41 @@ function loadDotEnv() {
         }
         if (!(key in process.env)) process.env[key] = val;
     }
+    return true;
 }
 
 function parseArgs(argv) {
     const opts = {
+        help: false,
+        check: false,
         dryRun: false,
+        verbose: false,
         batchFile: null,
         animeQuery: null,
-        apiUrl: process.env.INGEST_API_URL || 'http://localhost:5000',
+        apiUrl: (process.env.INGEST_API_URL || DEFAULT_LOCAL_URL).replace(/\/+$/, ''),
     };
 
     for (let i = 0; i < argv.length; i++) {
         const arg = argv[i];
-        if (arg === '--dry-run') opts.dryRun = true;
-        else if (arg === '--batch') opts.batchFile = argv[++i];
-        else if (arg === '--anime') opts.animeQuery = argv[++i];
-        else if (arg === '--url') opts.apiUrl = argv[++i].replace(/\/+$/, '');
+        if (arg === '-h' || arg === '--help') opts.help = true;
+        else if (arg === '--check') opts.check = true;
+        else if (arg === '--dry-run') opts.dryRun = true;
+        else if (arg === '-v' || arg === '--verbose') opts.verbose = true;
+        else if (arg === '--prod') opts.apiUrl = (process.env.INGEST_PROD_URL || DEFAULT_PROD_URL).replace(/\/+$/, '');
+        else if (arg === '--local') opts.apiUrl = DEFAULT_LOCAL_URL;
+        else if (arg === '--batch') {
+            opts.batchFile = argv[++i];
+            if (!opts.batchFile) throw new Error('--batch requires a file path');
+        } else if (arg === '--anime') {
+            opts.animeQuery = argv[++i];
+            if (!opts.animeQuery) throw new Error('--anime requires a search query');
+        } else if (arg === '--url') {
+            const u = argv[++i];
+            if (!u) throw new Error('--url requires a URL');
+            opts.apiUrl = u.replace(/\/+$/, '');
+        } else {
+            throw new Error(`Unknown option: ${arg} (run with --help)`);
+        }
     }
     return opts;
 }
@@ -56,6 +104,13 @@ function fmtTime(sec) {
     const m = Math.floor(sec / 60);
     const s = String(sec % 60).padStart(2, '0');
     return `${m}:${s}`;
+}
+
+function fmtArtists(artists = []) {
+    if (!artists.length) return 'Unknown Artist';
+    return artists
+        .map((a) => (a.asCharacter ? `${a.name} as ${a.asCharacter}` : a.name))
+        .join(', ');
 }
 
 function parseSelection(answer, max) {
@@ -78,6 +133,71 @@ function parseSelection(answer, max) {
         }
     }
     return [...indices].sort((a, b) => a - b);
+}
+
+async function pingApiAuth(apiUrl, apiKey) {
+    const res = await fetch(`${apiUrl}/ingest/check`, {
+        method: 'POST',
+        headers: {
+            'Content-Type': 'application/json',
+            'x-ingest-key': apiKey,
+        },
+        body: JSON.stringify({ items: [] }),
+        signal: AbortSignal.timeout(8000),
+    });
+
+    if (res.status === 401 || res.status === 403) {
+        throw new Error(`Auth rejected (${res.status}) — check INGEST_API_KEY matches the server`);
+    }
+    if (!res.ok) {
+        throw new Error(`Unexpected HTTP ${res.status} from ${apiUrl}/ingest/check`);
+    }
+    return true;
+}
+
+async function runPreflight({ opts, apiKey, envLoaded, verboseOutput }) {
+    let allOk = true;
+    const nodeMajor = Number(process.versions.node.split('.')[0]);
+    const nodeOk = nodeMajor >= 18;
+    if (!nodeOk) allOk = false;
+
+    const toolReport = await checkTools();
+    if (!toolReport.ok) allOk = false;
+
+    const keyOk = Boolean(apiKey);
+    if (!keyOk) allOk = false;
+
+    let apiOk = false;
+    let apiErr = null;
+    if (keyOk) {
+        try {
+            await pingApiAuth(opts.apiUrl, apiKey);
+            apiOk = true;
+        } catch (err) {
+            apiErr = err.cause?.code === 'ECONNREFUSED'
+                ? `Connection refused at ${opts.apiUrl} (is Docker running?)`
+                : err.message;
+            allOk = false;
+        }
+    }
+
+    if (verboseOutput || !allOk) {
+        console.log('Preflight Check:');
+        console.log(`  [${nodeOk ? 'OK' : 'FAIL'}] node      v${process.versions.node}${nodeOk ? '' : ' (requires >= 18)'}`);
+        for (const t of toolReport.tools) {
+            if (t.ok) {
+                console.log(`  [OK]   ${t.name.padEnd(9)} ${t.version} (${t.bin})`);
+            } else {
+                console.log(`  [FAIL] ${t.name.padEnd(9)} missing — ${t.hint}`);
+            }
+        }
+        console.log(`  [${keyOk ? 'OK' : 'FAIL'}] env       INGEST_API_KEY ${keyOk ? 'loaded' : `missing (checked ${path.join(REPO_ROOT, '.env')})`}${envLoaded ? '' : ' [.env not found]'}`);
+        if (keyOk) {
+            console.log(`  [${apiOk ? 'OK' : 'FAIL'}] api       ${opts.apiUrl}${apiOk ? ' (authenticated)' : ` — ${apiErr}`}`);
+        }
+    }
+
+    return { ok: allOk, ytdlpBin: toolReport.ytdlpBin };
 }
 
 async function checkExistingOnServer(apiUrl, apiKey, tracks) {
@@ -131,7 +251,7 @@ async function uploadTrackToServer(apiUrl, apiKey, m4aPath, metadata) {
 }
 
 async function processTrack({ track, ytdlpBin, opts, apiKey, rl, interactive }) {
-    const artistLabel = track.artists.map((a) => a.name).join(', ') || 'Unknown Artist';
+    const artistLabel = fmtArtists(track.artists);
     console.log(`\n▶ [${track.song.songType || '?'}] ${track.song.title} — ${artistLabel}`);
 
     // 1. LRCLIB lookup
@@ -145,12 +265,22 @@ async function processTrack({ track, ytdlpBin, opts, apiKey, rl, interactive }) 
         ytdlpBin,
         track.song,
         track.artists,
-        lrc.referenceDuration
+        lrc.referenceDuration,
+        track.anime
     );
     const valid = candidates.filter((c) => !c.rejected);
     let chosen = valid[0];
 
-    if (!chosen || chosen.score < MIN_AUTO_SCORE) {
+    if (opts.verbose) {
+        console.log('  Top YT candidates:');
+        candidates.slice(0, 3).forEach((c, i) => {
+            const tag = c.rejected ? 'REJECT' : `score=${c.score}`;
+            console.log(`    ${i + 1}) [${tag}] ${c.title} (${fmtTime(c.duration)}) — ${c.channel}`);
+            console.log(`       reasons: ${c.reasons.join(', ')}`);
+        });
+    }
+
+    if (!chosen || chosen.score < MIN_AUTO_SCORE || !chosen.exactTitle) {
         if (!interactive) {
             console.log(`  ✗ No confident YouTube match (best score: ${chosen?.score ?? 'none'}). Skipping.`);
             return { status: 'failed', reason: 'no_yt_match', track };
@@ -222,6 +352,10 @@ async function processTrack({ track, ytdlpBin, opts, apiKey, rl, interactive }) 
 }
 
 async function runBatch(batchFile, ctx) {
+    if (!fs.existsSync(batchFile)) {
+        throw new Error(`Batch file not found: ${batchFile}`);
+    }
+
     const raw = await fsp.readFile(batchFile, 'utf8');
     const queries = raw
         .split('\n')
@@ -268,7 +402,7 @@ async function runBatch(batchFile, ctx) {
 
     console.log(`\nBatch complete: ${ingested} ingested, ${failures.length} failed.`);
     if (failures.length > 0) {
-        const logPath = path.resolve(process.cwd(), 'scripts/ingest/failed-ingest.json');
+        const logPath = path.join(REPO_ROOT, 'scripts/ingest/failed-ingest.json');
         await fsp.writeFile(logPath, JSON.stringify(failures, null, 2));
         console.log(`Failures saved to ${logPath}`);
     }
@@ -321,7 +455,7 @@ async function runInteractive(ctx) {
             console.log('\nTracks:');
             selectedTracks.forEach((t, i) => {
                 const status = existingKeys.has(t.key) ? '[EXISTS]' : '[NEW]   ';
-                const artistNames = t.artists.map((a) => a.name).join(', ') || 'Unknown';
+                const artistNames = fmtArtists(t.artists);
                 console.log(
                     `  ${i + 1}) ${status} [${t.song.songType || '?'}] ${t.song.title} — ${artistNames} (${t.anime.title})`
                 );
@@ -360,19 +494,33 @@ async function runInteractive(ctx) {
 }
 
 async function main() {
-    loadDotEnv();
+    const envLoaded = loadDotEnv();
     const opts = parseArgs(process.argv.slice(2));
-    const apiKey = process.env.INGEST_API_KEY;
 
-    if (!apiKey) {
-        console.error('Missing INGEST_API_KEY in environment or .env');
+    if (opts.help) {
+        printHelp();
+        return;
+    }
+
+    const apiKey = process.env.INGEST_API_KEY;
+    const preflight = await runPreflight({
+        opts,
+        apiKey,
+        envLoaded,
+        verboseOutput: opts.check,
+    });
+
+    if (opts.check) {
+        process.exit(preflight.ok ? 0 : 1);
+    }
+
+    if (!preflight.ok) {
         process.exit(1);
     }
 
-    const ytdlpBin = await verifyBinaries();
     console.log(`Target API: ${opts.apiUrl}${opts.dryRun ? ' (DRY RUN)' : ''}`);
 
-    const ctx = { ytdlpBin, opts, apiKey };
+    const ctx = { ytdlpBin: preflight.ytdlpBin, opts, apiKey };
     if (opts.batchFile) {
         await runBatch(opts.batchFile, ctx);
     } else {
