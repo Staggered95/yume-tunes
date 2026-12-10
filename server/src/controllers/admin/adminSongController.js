@@ -262,3 +262,31 @@ export const autoGenerateLyrics = async (req, res) => {
         res.status(500).json({ success: false, message: 'Server error fetching auto-lyrics' });
     }
 };
+
+
+export const getMissingLyrics = async (req, res) => {
+    try {
+        const rows = await db
+            .select({
+                songId: songs.id,
+                title: songs.title,
+                titleNative: songs.titleNative,
+                songType: songs.songType,
+                animeTitle: animes.title,
+                artistName: artists.name,
+                status: songLyrics.status,
+                fetchAttempts: songLyrics.fetchAttempts,
+            })
+            .from(songLyrics)
+            .innerJoin(songs, eq(songLyrics.songId, songs.id))
+            .leftJoin(animes, eq(songs.animeId, animes.id))
+            .leftJoin(artists, eq(songs.artistId, artists.id))
+            .where(eq(songLyrics.status, 'not_found'))
+            .orderBy(asc(songs.id));
+
+        res.json({ success: true, count: rows.length, songs: rows });
+    } catch (err) {
+        logger.error({ err }, 'Error fetching missing lyrics queue');
+        res.status(500).json({ success: false, message: 'Server error fetching missing lyrics' });
+    }
+};

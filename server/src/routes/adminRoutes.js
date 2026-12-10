@@ -55,4 +55,7 @@ router.post('/banners', adminAndMod, bannerUpload.single('banner_image'), conten
 router.put('/banners/:id/toggle', adminAndMod, contentController.toggleBannerStatus);
 router.delete('/banners/:id', adminOnly, contentController.deleteBanner);
 
+// Others
+router.get('/lyrics/missing', adminAndMod, adminController.getMissingLyrics);
+
 export default router;
