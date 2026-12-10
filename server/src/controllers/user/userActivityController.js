@@ -1,7 +1,8 @@
 import { eq, desc, max } from 'drizzle-orm';
 import { db } from '../../config/db.js';
-import { listeningHistory, songs, artists, animes } from '../../models/schema.js';
+import { listeningHistory, songs, artists, animes, songLyrics } from '../../models/schema.js';
 import { getForYouRecommendations } from '../../services/recommendationService.js';
+import { songSelectFields, songGroupByFields } from '../../utils/songSelect.js';
 import { logger } from '../../utils/logger.js';
 
 export const getUserHomeData = async (req, res) => {
@@ -10,29 +11,16 @@ export const getUserHomeData = async (req, res) => {
     try {
         const continueQuery = db
             .select({
-                id: songs.id,
-                title: songs.title,
-                cover_path: songs.coverPath,
-                lyrics: songs.lyrics,
-                file_path: songs.filePath,
-                artist: artists.name,
-                anime: animes.title,
+                ...songSelectFields,
                 last_played: max(listeningHistory.createdAt),
             })
             .from(listeningHistory)
             .innerJoin(songs, eq(listeningHistory.songId, songs.id))
-            .innerJoin(artists, eq(songs.artistId, artists.id))
-            .innerJoin(animes, eq(songs.animeId, animes.id))
+            .leftJoin(artists, eq(songs.artistId, artists.id))
+            .leftJoin(animes, eq(songs.animeId, animes.id))
+            .leftJoin(songLyrics, eq(songs.id, songLyrics.songId))
             .where(eq(listeningHistory.userId, userId))
-            .groupBy(
-                songs.id,
-                songs.title,
-                songs.coverPath,
-                songs.lyrics,
-                songs.filePath,
-                artists.name,
-                animes.title
-            )
+            .groupBy(...songGroupByFields)
             .orderBy(desc(max(listeningHistory.createdAt)))
             .limit(10);
 
@@ -62,16 +50,14 @@ export const getListeningHistory = async (req, res) => {
             .select({
                 history_id: listeningHistory.id,
                 song_id: songs.id,
-                title: songs.title,
-                cover_path: songs.coverPath,
-                artist: artists.name,
-                anime: animes.title,
+                ...songSelectFields,
                 created_at: listeningHistory.createdAt,
             })
             .from(listeningHistory)
             .innerJoin(songs, eq(listeningHistory.songId, songs.id))
-            .innerJoin(artists, eq(songs.artistId, artists.id))
+            .leftJoin(artists, eq(songs.artistId, artists.id))
             .leftJoin(animes, eq(songs.animeId, animes.id))
+            .leftJoin(songLyrics, eq(songs.id, songLyrics.songId))
             .where(eq(listeningHistory.userId, userId))
             .orderBy(desc(listeningHistory.createdAt))
             .limit(50);

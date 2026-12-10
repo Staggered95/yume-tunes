@@ -1,37 +1,29 @@
-import { eq, and, asc, desc, count, inArray, sql } from 'drizzle-orm';
+import { eq, and, or, asc, desc, count, inArray, sql } from 'drizzle-orm';
 import { unionAll } from 'drizzle-orm/pg-core';
 import { db } from '../config/db.js';
 import {
     songs,
     artists,
     animes,
+    songLyrics,
     listeningHistory,
     quotes,
     heroBanners,
 } from '../models/schema.js';
+import { songSelectFields, songGroupByFields } from '../utils/songSelect.js';
 import { logger } from '../utils/logger.js';
-
-const songSelect = {
-    id: songs.id,
-    title: songs.title,
-    cover_path: songs.coverPath,
-    file_path: songs.filePath,
-    lyrics: songs.lyrics,
-    song_type: songs.songType,
-    artist: artists.name,
-    anime: animes.title,
-};
 
 const getPublicHomeData = async (req, res) => {
     try {
         const trendingQuery = db
             .select({
-                ...songSelect,
+                ...songSelectFields,
                 recent_plays: count(listeningHistory.id),
             })
             .from(songs)
-            .innerJoin(artists, eq(songs.artistId, artists.id))
-            .innerJoin(animes, eq(songs.animeId, animes.id))
+            .leftJoin(artists, eq(songs.artistId, artists.id))
+            .leftJoin(animes, eq(songs.animeId, animes.id))
+            .leftJoin(songLyrics, eq(songs.id, songLyrics.songId))
             .leftJoin(
                 listeningHistory,
                 and(
@@ -39,25 +31,22 @@ const getPublicHomeData = async (req, res) => {
                     sql`${listeningHistory.createdAt} >= NOW() - INTERVAL '30 days'`
                 )
             )
-            .groupBy(
-                songs.id,
-                songs.title,
-                songs.coverPath,
-                songs.filePath,
-                songs.lyrics,
-                songs.songType,
-                artists.name,
-                animes.title
-            )
+            .groupBy(...songGroupByFields)
             .orderBy(desc(count(listeningHistory.id)), desc(songs.id))
             .limit(21);
 
         const seasonQuery = db
-            .select(songSelect)
+            .select(songSelectFields)
             .from(songs)
-            .innerJoin(artists, eq(songs.artistId, artists.id))
-            .innerJoin(animes, eq(songs.animeId, animes.id))
-            .where(inArray(songs.songType, ['OP', 'ED']))
+            .leftJoin(artists, eq(songs.artistId, artists.id))
+            .leftJoin(animes, eq(songs.animeId, animes.id))
+            .leftJoin(songLyrics, eq(songs.id, songLyrics.songId))
+            .where(
+                or(
+                    inArray(songs.themeType, ['OP', 'ED']),
+                    inArray(songs.songType, ['OP', 'ED'])
+                )
+            )
             .orderBy(sql`RANDOM()`)
             .limit(14);
 
@@ -96,10 +85,11 @@ const getPublicHomeData = async (req, res) => {
             .orderBy(asc(heroBanners.displayOrder));
 
         const latestQuery = db
-            .select(songSelect)
+            .select(songSelectFields)
             .from(songs)
-            .innerJoin(artists, eq(songs.artistId, artists.id))
-            .innerJoin(animes, eq(songs.animeId, animes.id))
+            .leftJoin(artists, eq(songs.artistId, artists.id))
+            .leftJoin(animes, eq(songs.animeId, animes.id))
+            .leftJoin(songLyrics, eq(songs.id, songLyrics.songId))
             .orderBy(desc(songs.id))
             .limit(10);
 
