@@ -107,18 +107,10 @@ function rebuildLrc(parsedLines, translatedUnique) {
         .join('\n');
 }
 
-// --- Gemini REST call ---
+// --- Translation providers (Gemini primary -> Groq fallback) ---
 
-async function translateLinesWithGemini(songTitle, artistName, uniqueTexts) {
-    const apiKey = process.env.GEMINI_API_KEY;
-    if (!apiKey) {
-        throw new Error('GEMINI_API_KEY is not configured');
-    }
-
-    const model = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
-
-    const prompt = [
+function buildTranslationPrompt(songTitle, artistName, uniqueTexts) {
+    return [
         `You are translating anime song lyrics for "${songTitle}" by "${artistName || 'Unknown'}".`,
         `Input is a JSON array of ${uniqueTexts.length} lyric lines.`,
         'Return a JSON object with two arrays: "romaji" and "en".',
@@ -131,8 +123,51 @@ async function translateLinesWithGemini(songTitle, artistName, uniqueTexts) {
         'Input lines:',
         JSON.stringify(uniqueTexts),
     ].join('\n');
+}
 
-    const res = await fetch(url, {
+function parseAndValidateTranslation(rawText, expectedLength) {
+    if (!rawText) {
+        throw new Error('Model returned empty response');
+    }
+
+    const parsed = JSON.parse(rawText);
+    if (
+        !Array.isArray(parsed.romaji) ||
+        !Array.isArray(parsed.en) ||
+        parsed.romaji.length !== expectedLength ||
+        parsed.en.length !== expectedLength
+    ) {
+        throw new Error(
+            `Line count mismatch (expected ${expectedLength}, got romaji=${parsed.romaji?.length}, en=${parsed.en?.length})`
+        );
+    }
+
+    return parsed;
+}
+
+async function fetchWithRetry(url, options, maxAttempts = 3) {
+    let res;
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+        res = await fetch(url, options);
+        if (res.ok || (res.status !== 429 && res.status !== 503) || attempt === maxAttempts) {
+            return res;
+        }
+        await sleep(2500 * attempt);
+    }
+    return res;
+}
+
+async function translateLinesWithGemini(songTitle, artistName, uniqueTexts) {
+    const apiKey = process.env.GEMINI_API_KEY;
+    if (!apiKey) {
+        throw new Error('GEMINI_API_KEY is not configured');
+    }
+
+    const model = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
+    const prompt = buildTranslationPrompt(songTitle, artistName, uniqueTexts);
+
+    const res = await fetchWithRetry(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -159,23 +194,78 @@ async function translateLinesWithGemini(songTitle, artistName, uniqueTexts) {
 
     const data = await res.json();
     const rawText = data.candidates?.[0]?.content?.parts?.[0]?.text;
-    if (!rawText) {
-        throw new Error('Gemini returned empty response');
+    return parseAndValidateTranslation(rawText, uniqueTexts.length);
+}
+
+async function translateLinesWithGroq(songTitle, artistName, uniqueTexts) {
+    const apiKey = process.env.GROQ_API_KEY;
+    if (!apiKey) {
+        throw new Error('GROQ_API_KEY is not configured');
     }
 
-    const parsed = JSON.parse(rawText);
-    if (
-        !Array.isArray(parsed.romaji) ||
-        !Array.isArray(parsed.en) ||
-        parsed.romaji.length !== uniqueTexts.length ||
-        parsed.en.length !== uniqueTexts.length
-    ) {
-        throw new Error(
-            `Line count mismatch (expected ${uniqueTexts.length}, got romaji=${parsed.romaji?.length}, en=${parsed.en?.length})`
+    const model = process.env.GROQ_MODEL || 'openai/gpt-oss-120b';
+    const prompt = buildTranslationPrompt(songTitle, artistName, uniqueTexts);
+
+    const res = await fetchWithRetry(
+        'https://api.groq.com/openai/v1/chat/completions',
+        {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${apiKey}`,
+            },
+            body: JSON.stringify({
+                model,
+                temperature: 0.2,
+                reasoning_effort: 'low',
+                max_completion_tokens: 8192,
+                messages: [{ role: 'user', content: prompt }],
+                response_format: {
+                    type: 'json_schema',
+                    json_schema: {
+                        name: 'lyrics_translation',
+                        strict: true,
+                        schema: {
+                            type: 'object',
+                            properties: {
+                                romaji: { type: 'array', items: { type: 'string' } },
+                                en: { type: 'array', items: { type: 'string' } },
+                            },
+                            required: ['romaji', 'en'],
+                            additionalProperties: false,
+                        },
+                    },
+                },
+            }),
+        },
+        2
+    );
+
+    if (!res.ok) {
+        const errText = await res.text();
+        throw new Error(`Groq HTTP ${res.status}: ${errText.slice(0, 300)}`);
+    }
+
+    const data = await res.json();
+    const rawText = data.choices?.[0]?.message?.content;
+    return parseAndValidateTranslation(rawText, uniqueTexts.length);
+}
+
+async function translateLines(songTitle, artistName, uniqueTexts) {
+    try {
+        const result = await translateLinesWithGemini(songTitle, artistName, uniqueTexts);
+        return { ...result, provider: 'gemini' };
+    } catch (geminiErr) {
+        if (!process.env.GROQ_API_KEY) {
+            throw geminiErr;
+        }
+        logger.warn(
+            { songTitle, err: geminiErr.message },
+            'Gemini translation failed; falling back to Groq'
         );
+        const result = await translateLinesWithGroq(songTitle, artistName, uniqueTexts);
+        return { ...result, provider: 'groq' };
     }
-
-    return parsed;
 }
 
 // --- Pipeline passes ---
@@ -274,7 +364,7 @@ export async function translateFetchedLyrics() {
                 continue;
             }
 
-            const { romaji, en } = await translateLinesWithGemini(
+            const { romaji, en, provider } = await translateLines(
                 row.title,
                 row.artistName,
                 uniqueTexts
@@ -293,7 +383,10 @@ export async function translateFetchedLyrics() {
                 .where(eq(songLyrics.songId, row.songId));
 
             translated++;
-            logger.info({ songId: row.songId, title: row.title, uniqueLines: uniqueTexts.length }, 'Translated song lyrics');
+            logger.info(
+                { songId: row.songId, title: row.title, uniqueLines: uniqueTexts.length, provider },
+                'Translated song lyrics'
+            );
         } catch (err) {
             failed++;
             logger.error({ err, songId: row.songId, title: row.title }, 'Failed to translate lyrics');

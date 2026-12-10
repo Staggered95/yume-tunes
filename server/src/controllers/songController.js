@@ -1,6 +1,13 @@
 import { eq, and, or, asc, ilike, inArray, sql } from 'drizzle-orm';
 import { db } from '../config/db.js';
-import { songs, animes, artists, songGenres, genres } from '../models/schema.js';
+import {
+    songs,
+    animes,
+    artists,
+    songGenres,
+    genres,
+    songLyrics,
+} from '../models/schema.js';
 import { logger } from '../utils/logger.js';
 
 const getPagination = (req) => {
@@ -24,24 +31,59 @@ const fetchSongs = ({ where, limit, offset }) => {
         .select({
             id: songs.id,
             title: songs.title,
+            title_native: songs.titleNative,
             song_type: songs.songType,
+            theme_type: songs.themeType,
+            theme_sequence: songs.themeSequence,
             file_path: songs.filePath,
             cover_path: songs.coverPath,
-            lyrics: songs.lyrics,
+            lyrics: sql`COALESCE(${songs.lyrics}, ${songLyrics.romaji}, ${songLyrics.ja})`,
+            lyrics_languages: sql`CASE WHEN ${songLyrics.songId} IS NOT NULL THEN json_build_object(
+                'ja', ${songLyrics.ja},
+                'romaji', ${songLyrics.romaji},
+                'en', ${songLyrics.en},
+                'status', ${songLyrics.status}
+            ) ELSE NULL END`,
             duration_seconds: songs.durationSeconds,
             season: songs.season,
             anime: animes.title,
-            artist: artists.name,
-            genres: sql`COALESCE(json_agg(${genres.name}) FILTER (WHERE ${genres.name} IS NOT NULL), '[]')`,
+            anime_english: animes.titleEnglish,
+            artist: sql`COALESCE(${artists.name}, 'Unknown Artist')`,
+            artists: sql`COALESCE((
+                SELECT json_agg(
+                    json_build_object(
+                        'id', a.id,
+                        'name', a.name,
+                        'name_native', a.name_native,
+                        'as_character', sa.as_character,
+                        'display_order', sa.display_order
+                    ) ORDER BY sa.display_order ASC
+                )
+                FROM song_artists sa
+                JOIN artists a ON a.id = sa.artist_id
+                WHERE sa.song_id = ${songs.id}
+            ), '[]'::json)`,
+            genres: sql`COALESCE(json_agg(DISTINCT ${genres.name}) FILTER (WHERE ${genres.name} IS NOT NULL), '[]'::json)`,
         })
         .from(songs)
         .innerJoin(animes, eq(songs.animeId, animes.id))
-        .innerJoin(artists, eq(songs.artistId, artists.id))
+        .leftJoin(artists, eq(songs.artistId, artists.id))
+        .leftJoin(songLyrics, eq(songs.id, songLyrics.songId))
         .leftJoin(songGenres, eq(songs.id, songGenres.songId))
         .leftJoin(genres, eq(songGenres.genreId, genres.id));
 
     return (where ? baseQuery.where(where) : baseQuery)
-        .groupBy(songs.id, animes.title, artists.name)
+        .groupBy(
+            songs.id,
+            animes.title,
+            animes.titleEnglish,
+            artists.name,
+            songLyrics.songId,
+            songLyrics.ja,
+            songLyrics.romaji,
+            songLyrics.en,
+            songLyrics.status
+        )
         .orderBy(asc(songs.id))
         .limit(limit)
         .offset(offset);
@@ -65,7 +107,10 @@ const getSongsByAnime = async (req, res) => {
 
     try {
         const rows = await fetchSongs({
-            where: ilike(animes.title, animeTitle),
+            where: or(
+                ilike(animes.title, animeTitle),
+                ilike(animes.titleEnglish, animeTitle)
+            ),
             limit,
             offset,
         });
@@ -82,7 +127,14 @@ const getSongsByArtist = async (req, res) => {
 
     try {
         const rows = await fetchSongs({
-            where: ilike(artists.name, artistName),
+            where: or(
+                ilike(artists.name, artistName),
+                sql`EXISTS (
+                    SELECT 1 FROM song_artists sa
+                    JOIN artists a ON a.id = sa.artist_id
+                    WHERE sa.song_id = ${songs.id} AND a.name ILIKE ${artistName}
+                )`
+            ),
             limit,
             offset,
         });
@@ -122,8 +174,20 @@ const getSearchResults = async (req, res) => {
         conditions.push(
             or(
                 ilike(songs.title, pattern),
+                ilike(songs.titleNative, pattern),
                 ilike(artists.name, pattern),
-                ilike(animes.title, pattern)
+                ilike(animes.title, pattern),
+                ilike(animes.titleEnglish, pattern),
+                sql`EXISTS (
+                    SELECT 1 FROM song_artists sa
+                    JOIN artists a ON a.id = sa.artist_id
+                    WHERE sa.song_id = ${songs.id}
+                      AND (
+                          a.name ILIKE ${pattern}
+                          OR a.name_native ILIKE ${pattern}
+                          OR sa.as_character ILIKE ${pattern}
+                      )
+                )`
             )
         );
     }

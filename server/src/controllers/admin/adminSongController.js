@@ -222,10 +222,60 @@ export const deleteSong = async (req, res) => {
 
 export const updateLyrics = async (req, res) => {
     const songId = Number(req.params.id);
-    const { lyrics } = req.body;
+    const { lyrics, ja, romaji, en } = req.body;
 
     try {
-        await db.update(songs).set({ lyrics }).where(eq(songs.id, songId));
+        await db.transaction(async (tx) => {
+            const hasMulti = ja !== undefined || romaji !== undefined || en !== undefined;
+            const legacyLyrics = lyrics !== undefined ? lyrics : (romaji ?? ja ?? undefined);
+
+            if (legacyLyrics !== undefined) {
+                await tx.update(songs).set({ lyrics: legacyLyrics }).where(eq(songs.id, songId));
+            }
+
+            if (hasMulti) {
+                const status = ja?.trim() && !romaji?.trim() && !en?.trim()
+                    ? 'fetched_ja'
+                    : 'completed';
+
+                const setFields = { status };
+                if (ja !== undefined) setFields.ja = ja;
+                if (romaji !== undefined) setFields.romaji = romaji;
+                if (en !== undefined) setFields.en = en;
+
+                await tx
+                    .insert(songLyrics)
+                    .values({
+                        songId,
+                        ja: ja ?? null,
+                        romaji: romaji ?? null,
+                        en: en ?? null,
+                        status,
+                        fetchAttempts: 0,
+                    })
+                    .onConflictDoUpdate({
+                        target: songLyrics.songId,
+                        set: setFields,
+                    });
+            } else if (lyrics !== undefined) {
+                const status = lyrics?.trim() ? 'completed' : 'not_found';
+                await tx
+                    .insert(songLyrics)
+                    .values({
+                        songId,
+                        ja: null,
+                        romaji: lyrics?.trim() || null,
+                        en: null,
+                        status,
+                        fetchAttempts: 0,
+                    })
+                    .onConflictDoUpdate({
+                        target: songLyrics.songId,
+                        set: { status },
+                    });
+            }
+        });
+
         res.status(200).json({ success: true, message: 'Lyrics updated successfully' });
     } catch (err) {
         logger.error({ err, songId }, 'Error updating lyrics');
