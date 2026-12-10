@@ -67,7 +67,7 @@ export const listeningHistory = pgTable("listening_history", {
 	wasSkipped: boolean("was_skipped").default(false),
 	createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).default(sql`CURRENT_TIMESTAMP`),
 }, (table) => [
-	index("idx_listening_history_user_recent").using("btree", table.userId.asc().nullsLast().op("timestamptz_ops"), table.createdAt.desc().nullsFirst().op("int4_ops")),
+	index("idx_listening_history_user_recent").using("btree", table.userId.asc().nullsLast(), table.createdAt.desc().nullsFirst()),
 	index("idx_listening_history_user_song").using("btree", table.userId.asc().nullsLast().op("int4_ops"), table.songId.asc().nullsLast().op("int4_ops")),
 	foreignKey({
 			columns: [table.songId],
@@ -89,22 +89,67 @@ export const songs = pgTable("songs", {
 	lyrics: text(),
 	filePath: text("file_path").notNull(),
 	title: text(),
+	titleNative: text("title_native"),
 	songType: varchar("song_type", { length: 20 }),
+	themeType: varchar("theme_type", { length: 10 }),
+	themeSequence: smallint("theme_sequence"),
 	coverPath: varchar("cover_path", { length: 500 }),
 	season: integer().default(1),
+	animethemesId: integer("animethemes_id"),
+	sourceUrl: text("source_url"),
+	createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).default(sql`CURRENT_TIMESTAMP`),
 }, (table) => [
 	foreignKey({
-			columns: [table.animeId],
-			foreignColumns: [animes.id],
-			name: "songs_anime_id_fkey"
-		}).onDelete("cascade"),
+		columns: [table.animeId],
+		foreignColumns: [animes.id],
+		name: "songs_anime_id_fkey"
+	}).onDelete("cascade"),
 	foreignKey({
-			columns: [table.artistId],
-			foreignColumns: [artists.id],
-			name: "songs_artist_id_fkey"
-		}).onDelete("cascade"),
+		columns: [table.artistId],
+		foreignColumns: [artists.id],
+		name: "songs_artist_id_fkey"
+	}).onDelete("cascade"),
 	unique("songs_file_path_key").on(table.filePath),
+	unique("songs_anime_animethemes_id_key").on(table.animeId, table.animethemesId),
 ]);
+
+export const songArtists = pgTable("song_artists", {
+	songId: integer("song_id").notNull(),
+	artistId: integer("artist_id").notNull(),
+	asCharacter: varchar("as_character", { length: 255 }),
+	displayOrder: smallint("display_order").default(1).notNull(),
+}, (table) => [
+	foreignKey({
+		columns: [table.songId],
+		foreignColumns: [songs.id],
+		name: "song_artists_song_id_fkey"
+	}).onDelete("cascade"),
+	foreignKey({
+		columns: [table.artistId],
+		foreignColumns: [artists.id],
+		name: "song_artists_artist_id_fkey"
+	}).onDelete("cascade"),
+	primaryKey({ columns: [table.songId, table.artistId], name: "song_artists_pkey" }),
+	index("idx_song_artists_artist_id").using("btree", table.artistId.asc().nullsLast()),
+]);
+
+export const songLyrics = pgTable("song_lyrics", {
+	songId: integer("song_id").primaryKey().notNull(),
+	ja: text(),
+	romaji: text(),
+	en: text(),
+	status: varchar({ length: 20 }).default('pending_fetch').notNull(),
+	fetchAttempts: smallint("fetch_attempts").default(0).notNull(),
+	updatedAt: timestamp("updated_at", { withTimezone: true, mode: 'string' }).default(sql`CURRENT_TIMESTAMP`),
+}, (table) => [
+	foreignKey({
+		columns: [table.songId],
+		foreignColumns: [songs.id],
+		name: "song_lyrics_song_id_fkey"
+	}).onDelete("cascade"),
+	index("idx_song_lyrics_status").using("btree", table.status.asc().nullsLast()),
+]);
+
 
 export const playlists = pgTable("playlists", {
 	id: serial().primaryKey().notNull(),
@@ -128,7 +173,7 @@ export const userRecommendations = pgTable("user_recommendations", {
 	createdAt: timestamp("created_at", { mode: 'string' }).default(sql`CURRENT_TIMESTAMP`),
 	reason: varchar({ length: 100 }),
 }, (table) => [
-	index("idx_user_recs_user_score").using("btree", table.userId.asc().nullsLast().op("int4_ops"), table.affinityScore.desc().nullsFirst().op("int4_ops")),
+	index("idx_user_recs_user_score").using("btree", table.userId.asc().nullsLast(), table.affinityScore.desc().nullsFirst()),
 	foreignKey({
 			columns: [table.songId],
 			foreignColumns: [songs.id],
@@ -145,22 +190,33 @@ export const userRecommendations = pgTable("user_recommendations", {
 export const artists = pgTable("artists", {
 	id: serial().primaryKey().notNull(),
 	name: varchar({ length: 255 }).notNull(),
+	nameNative: varchar("name_native", { length: 255 }),
+	coverPath: varchar("cover_path", { length: 500 }),
+	animethemesId: integer("animethemes_id"),
 }, (table) => [
 	unique("artists_name_key").on(table.name),
+	unique("artists_animethemes_id_key").on(table.animethemesId),
 ]);
 
 export const animes = pgTable("animes", {
 	id: serial().primaryKey().notNull(),
 	title: varchar({ length: 255 }).notNull(),
+	titleEnglish: varchar("title_english", { length: 255 }),
 	artistId: integer("artist_id"),
 	releaseYear: smallint("release_year"),
+	format: varchar({ length: 20 }),
+	seriesSlug: varchar("series_slug", { length: 255 }),
+	coverPath: varchar("cover_path", { length: 500 }),
+	animethemesId: integer("animethemes_id"),
 }, (table) => [
 	foreignKey({
-			columns: [table.artistId],
-			foreignColumns: [artists.id],
-			name: "albums_artist_id_fkey"
-		}).onDelete("cascade"),
+		columns: [table.artistId],
+		foreignColumns: [artists.id],
+		name: "albums_artist_id_fkey"
+	}).onDelete("set null"),
 	unique("animes_title_key").on(table.title),
+	unique("animes_animethemes_id_key").on(table.animethemesId),
+	index("idx_animes_series_slug").using("btree", table.seriesSlug.asc().nullsLast()),
 ]);
 
 export const songGenres = pgTable("song_genres", {
@@ -243,7 +299,7 @@ export const songSimilarities = pgTable("song_similarities", {
 	similarityScore: real("similarity_score").notNull(),
 	updatedAt: timestamp("updated_at", { withTimezone: true, mode: 'string' }).default(sql`CURRENT_TIMESTAMP`),
 }, (table) => [
-	index("idx_song_similarities_lookup").using("btree", table.songId.asc().nullsLast().op("int4_ops"), table.similarityScore.desc().nullsFirst().op("int4_ops")),
+	index("idx_song_similarities_lookup").using("btree", table.songId.asc().nullsLast(), table.similarityScore.desc().nullsFirst()),
 	foreignKey({
 			columns: [table.similarSongId],
 			foreignColumns: [songs.id],
