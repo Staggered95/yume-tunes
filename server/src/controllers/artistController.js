@@ -1,4 +1,4 @@
-import { eq, asc, count, ilike, sql } from 'drizzle-orm';
+import { eq, or, asc, ilike, sql } from 'drizzle-orm';
 import { db } from '../config/db.js';
 import { artists, songs, animes } from '../models/schema.js';
 import { logger } from '../utils/logger.js';
@@ -23,12 +23,26 @@ const getArtists = async (req, res) => {
             .select({
                 id: artists.id,
                 name: artists.name,
-                track_count: count(songs.id),
-                profile_pic: sql`(SELECT cover_path FROM songs WHERE artist_id = ${artists.id} LIMIT 1)`,
+                name_native: artists.nameNative,
+                track_count: sql`(
+                    SELECT COUNT(DISTINCT s.id)::int
+                    FROM songs s
+                    LEFT JOIN song_artists sa ON sa.song_id = s.id
+                    WHERE s.artist_id = ${artists.id} OR sa.artist_id = ${artists.id}
+                )`,
+                profile_pic: sql`COALESCE(
+                    ${artists.coverPath},
+                    (
+                        SELECT s.cover_path
+                        FROM songs s
+                        LEFT JOIN song_artists sa ON sa.song_id = s.id
+                        WHERE (s.artist_id = ${artists.id} OR sa.artist_id = ${artists.id})
+                          AND s.cover_path IS NOT NULL
+                        LIMIT 1
+                    )
+                )`,
             })
             .from(artists)
-            .leftJoin(songs, eq(songs.artistId, artists.id))
-            .groupBy(artists.id, artists.name)
             .orderBy(asc(artists.name))
             .limit(limit)
             .offset(offset);
@@ -49,14 +63,29 @@ const getArtistDetails = async (req, res) => {
     try {
         const rows = await db
             .selectDistinct({
-                title: animes.title,
                 id: animes.id,
-                anime_cover: sql`(SELECT cover_path FROM songs WHERE anime_id = ${animes.id} LIMIT 1)`,
+                title: animes.title,
+                title_english: animes.titleEnglish,
+                format: animes.format,
+                release_year: animes.releaseYear,
+                anime_cover: sql`COALESCE(
+                    ${animes.coverPath},
+                    (SELECT cover_path FROM songs WHERE anime_id = ${animes.id} AND cover_path IS NOT NULL LIMIT 1)
+                )`,
             })
             .from(animes)
             .innerJoin(songs, eq(songs.animeId, animes.id))
-            .innerJoin(artists, eq(songs.artistId, artists.id))
-            .where(ilike(artists.name, artistName))
+            .leftJoin(artists, eq(songs.artistId, artists.id))
+            .where(
+                or(
+                    ilike(artists.name, artistName),
+                    sql`EXISTS (
+                        SELECT 1 FROM song_artists sa
+                        JOIN artists a ON a.id = sa.artist_id
+                        WHERE sa.song_id = ${songs.id} AND a.name ILIKE ${artistName}
+                    )`
+                )
+            )
             .orderBy(asc(animes.title))
             .limit(limit)
             .offset(offset);

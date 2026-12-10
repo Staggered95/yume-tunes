@@ -1,21 +1,56 @@
 import { query } from '../config/db.js';
 import { logger } from '../utils/logger.js';
 
+const ENRICHED_SONG_SELECT = `
+    s.id,
+    s.title,
+    s.title_native,
+    s.song_type,
+    s.theme_type,
+    s.theme_sequence,
+    s.file_path,
+    s.cover_path,
+    COALESCE(s.lyrics, sl.romaji, sl.ja) AS lyrics,
+    CASE WHEN sl.song_id IS NOT NULL THEN json_build_object(
+        'ja', sl.ja,
+        'romaji', sl.romaji,
+        'en', sl.en,
+        'status', sl.status
+    ) ELSE NULL END AS lyrics_languages,
+    s.duration_seconds,
+    s.season,
+    an.title AS anime,
+    an.title_english AS anime_english,
+    COALESCE(a.name, 'Unknown Artist') AS artist,
+    COALESCE((
+        SELECT json_agg(
+            json_build_object(
+                'id', sa_a.id,
+                'name', sa_a.name,
+                'name_native', sa_a.name_native,
+                'as_character', sa.as_character,
+                'display_order', sa.display_order
+            ) ORDER BY sa.display_order ASC
+        )
+        FROM public.song_artists sa
+        JOIN public.artists sa_a ON sa_a.id = sa.artist_id
+        WHERE sa.song_id = s.id
+    ), '[]'::json) AS artists
+`;
+
 export async function getColdStartFallback(userId, limit = 12, excludeSongIds = []) {
     const { rows } = await query(
         `
     WITH popularity AS (
         SELECT
-            s.id, s.title, s.cover_path, s.lyrics, s.file_path,
-            s.artist_id, a.name AS artist, an.title AS anime,
+            s.id,
+            s.artist_id,
             (
                 COALESCE(lh_cnt.plays, 0) * 1.0
                 + COALESCE(ls_cnt.likes, 0) * 3.0
                 + 1.0
             ) * (0.80 + random() * 0.40) AS pop_score
         FROM public.songs s
-        LEFT JOIN public.artists a ON a.id = s.artist_id
-        LEFT JOIN public.animes an ON an.id = s.anime_id
         LEFT JOIN (
             SELECT song_id, COUNT(*) AS plays
             FROM public.listening_history
@@ -38,14 +73,23 @@ export async function getColdStartFallback(userId, limit = 12, excludeSongIds = 
           )
     ),
     artist_capped AS (
-        SELECT *, ROW_NUMBER() OVER (PARTITION BY artist_id ORDER BY pop_score DESC) AS artist_rn
+        SELECT id, pop_score, ROW_NUMBER() OVER (PARTITION BY artist_id ORDER BY pop_score DESC) AS artist_rn
         FROM popularity
+    ),
+    top_picks AS (
+        SELECT id, pop_score
+        FROM artist_capped
+        WHERE artist_rn <= 1
+        ORDER BY pop_score DESC
+        LIMIT $3
     )
-    SELECT id, title, cover_path, lyrics, file_path, artist, anime
-    FROM artist_capped
-    WHERE artist_rn <= 1
-    ORDER BY pop_score DESC
-    LIMIT $3
+    SELECT ${ENRICHED_SONG_SELECT}
+    FROM top_picks tp
+    JOIN public.songs s ON s.id = tp.id
+    LEFT JOIN public.artists a ON a.id = s.artist_id
+    LEFT JOIN public.animes an ON an.id = s.anime_id
+    LEFT JOIN public.song_lyrics sl ON sl.song_id = s.id
+    ORDER BY tp.pop_score DESC
     `,
         [excludeSongIds, userId ?? null, limit]
     );
@@ -63,13 +107,11 @@ export async function getForYouRecommendations(userId, limit = 12) {
         `
     WITH jittered AS (
         SELECT
-            s.id, s.title, s.cover_path, s.lyrics, s.file_path,
-            s.artist_id, a.name AS artist, an.title AS anime,
+            s.id,
+            s.artist_id,
             (ur.affinity_score * (0.85 + random() * 0.30)) AS live_score
         FROM public.user_recommendations ur
         JOIN public.songs s ON s.id = ur.song_id
-        LEFT JOIN public.artists a ON a.id = s.artist_id
-        LEFT JOIN public.animes an ON an.id = s.anime_id
         WHERE ur.user_id = $1
           AND NOT EXISTS (
               SELECT 1 FROM public.listening_history lh
@@ -79,14 +121,23 @@ export async function getForYouRecommendations(userId, limit = 12) {
           )
     ),
     artist_capped AS (
-        SELECT *, ROW_NUMBER() OVER (PARTITION BY artist_id ORDER BY live_score DESC) AS artist_rn
+        SELECT id, live_score, ROW_NUMBER() OVER (PARTITION BY artist_id ORDER BY live_score DESC) AS artist_rn
         FROM jittered
+    ),
+    top_picks AS (
+        SELECT id, live_score
+        FROM artist_capped
+        WHERE artist_rn <= 1
+        ORDER BY live_score DESC
+        LIMIT $2
     )
-    SELECT id, title, cover_path, lyrics, file_path, artist, anime
-    FROM artist_capped
-    WHERE artist_rn <= 1
-    ORDER BY live_score DESC
-    LIMIT $2
+    SELECT ${ENRICHED_SONG_SELECT}
+    FROM top_picks tp
+    JOIN public.songs s ON s.id = tp.id
+    LEFT JOIN public.artists a ON a.id = s.artist_id
+    LEFT JOIN public.animes an ON an.id = s.anime_id
+    LEFT JOIN public.song_lyrics sl ON sl.song_id = s.id
+    ORDER BY tp.live_score DESC
     `,
         [userId, limit]
     );
@@ -109,27 +160,34 @@ export async function getForYouRecommendations(userId, limit = 12) {
 export async function getUpNextSongs(songId, userId = null, limit = 5) {
     const { rows } = await query(
         `
+    WITH picks AS (
+        SELECT
+            ss.similar_song_id AS id,
+            ROUND(ss.similarity_score::numeric, 3) AS score,
+            (ss.similarity_score * (0.90 + random() * 0.20)) AS rank_score
+        FROM public.song_similarities ss
+        WHERE ss.song_id = $1
+          AND (
+              $2::int IS NULL OR NOT EXISTS (
+                  SELECT 1 FROM public.listening_history lh
+                  WHERE lh.user_id = $2
+                    AND lh.song_id = ss.similar_song_id
+                    AND lh.created_at >= NOW() - INTERVAL '2 hours'
+              )
+          )
+        ORDER BY rank_score DESC
+        LIMIT $3
+    )
     SELECT
-        ss.similar_song_id AS song_id,
-        s.title,
-        a.name AS artist,
-        an.title AS anime,
-        ROUND(ss.similarity_score::numeric, 3) AS score
-    FROM public.song_similarities ss
-    JOIN public.songs s ON s.id = ss.similar_song_id
+        p.id AS song_id,
+        ${ENRICHED_SONG_SELECT},
+        p.score
+    FROM picks p
+    JOIN public.songs s ON s.id = p.id
     LEFT JOIN public.artists a ON a.id = s.artist_id
     LEFT JOIN public.animes an ON an.id = s.anime_id
-    WHERE ss.song_id = $1
-      AND (
-          $2::int IS NULL OR NOT EXISTS (
-              SELECT 1 FROM public.listening_history lh
-              WHERE lh.user_id = $2
-                AND lh.song_id = ss.similar_song_id
-                AND lh.created_at >= NOW() - INTERVAL '2 hours'
-          )
-      )
-    ORDER BY (ss.similarity_score * (0.90 + random() * 0.20)) DESC
-    LIMIT $3
+    LEFT JOIN public.song_lyrics sl ON sl.song_id = s.id
+    ORDER BY p.rank_score DESC
     `,
         [songId, userId, limit]
     );

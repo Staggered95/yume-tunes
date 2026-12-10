@@ -1,6 +1,14 @@
-import { eq, and, asc, ilike, max, sql } from 'drizzle-orm';
+import { eq, and, or, asc, ilike, max, sql } from 'drizzle-orm';
 import { db } from '../config/db.js';
-import { songs, animes, artists, songGenres, genres } from '../models/schema.js';
+import {
+    songs,
+    animes,
+    artists,
+    songGenres,
+    genres,
+    songLyrics,
+} from '../models/schema.js';
+import { songSelectFields, songGroupByFields } from '../utils/songSelect.js';
 import { logger } from '../utils/logger.js';
 
 const getGlobalSearch = async (req, res) => {
@@ -15,30 +23,33 @@ const getGlobalSearch = async (req, res) => {
 
     const searchPattern = `%${q}%`;
 
-    const songConditions = [ilike(songs.title, searchPattern)];
+    const songConditions = [
+        or(
+            ilike(songs.title, searchPattern),
+            ilike(songs.titleNative, searchPattern)
+        ),
+    ];
     if (genre) songConditions.push(eq(genres.name, genre));
-    if (type) songConditions.push(eq(songs.songType, type));
+    if (type) {
+        songConditions.push(
+            or(eq(songs.songType, type), eq(songs.themeType, type))
+        );
+    }
 
     try {
         const songsQuery = db
             .select({
-                id: songs.id,
-                title: songs.title,
-                song_type: songs.songType,
-                file_path: songs.filePath,
-                cover_path: songs.coverPath,
-                lyrics: songs.lyrics,
-                anime: animes.title,
-                artist: artists.name,
-                genres: sql`COALESCE(json_agg(${genres.name}) FILTER (WHERE ${genres.name} IS NOT NULL), '[]')`,
+                ...songSelectFields,
+                genres: sql`COALESCE(json_agg(DISTINCT ${genres.name}) FILTER (WHERE ${genres.name} IS NOT NULL), '[]'::json)`,
             })
             .from(songs)
-            .innerJoin(animes, eq(songs.animeId, animes.id))
-            .innerJoin(artists, eq(songs.artistId, artists.id))
+            .leftJoin(animes, eq(songs.animeId, animes.id))
+            .leftJoin(artists, eq(songs.artistId, artists.id))
+            .leftJoin(songLyrics, eq(songs.id, songLyrics.songId))
             .leftJoin(songGenres, eq(songs.id, songGenres.songId))
             .leftJoin(genres, eq(songGenres.genreId, genres.id))
             .where(and(...songConditions))
-            .groupBy(songs.id, animes.title, artists.name)
+            .groupBy(...songGroupByFields)
             .orderBy(asc(songs.id))
             .limit(20);
 
@@ -46,24 +57,45 @@ const getGlobalSearch = async (req, res) => {
             .select({
                 id: artists.id,
                 name: artists.name,
-                image: max(songs.coverPath),
+                name_native: artists.nameNative,
+                image: sql`COALESCE(${artists.coverPath}, ${max(songs.coverPath)})`,
             })
             .from(artists)
             .leftJoin(songs, eq(songs.artistId, artists.id))
-            .where(ilike(artists.name, searchPattern))
-            .groupBy(artists.id, artists.name)
+            .where(
+                or(
+                    ilike(artists.name, searchPattern),
+                    ilike(artists.nameNative, searchPattern)
+                )
+            )
+            .groupBy(artists.id, artists.name, artists.nameNative, artists.coverPath)
             .limit(8);
 
         const animesQuery = db
             .select({
                 id: animes.id,
                 name: animes.title,
-                image: max(songs.coverPath),
+                title_english: animes.titleEnglish,
+                format: animes.format,
+                release_year: animes.releaseYear,
+                image: sql`COALESCE(${animes.coverPath}, ${max(songs.coverPath)})`,
             })
             .from(animes)
             .leftJoin(songs, eq(songs.animeId, animes.id))
-            .where(ilike(animes.title, searchPattern))
-            .groupBy(animes.id, animes.title)
+            .where(
+                or(
+                    ilike(animes.title, searchPattern),
+                    ilike(animes.titleEnglish, searchPattern)
+                )
+            )
+            .groupBy(
+                animes.id,
+                animes.title,
+                animes.titleEnglish,
+                animes.format,
+                animes.releaseYear,
+                animes.coverPath
+            )
             .limit(8);
 
         const [songRows, artistRows, animeRows] = await Promise.all([

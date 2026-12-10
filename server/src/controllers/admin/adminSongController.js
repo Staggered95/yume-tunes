@@ -1,7 +1,15 @@
-import { eq, desc } from 'drizzle-orm';
+import { eq, asc, desc, sql } from 'drizzle-orm';
 import { v2 as cloudinary } from 'cloudinary';
 import { db } from '../../config/db.js';
-import { songs, artists, animes, genres, songGenres } from '../../models/schema.js';
+import {
+    songs,
+    artists,
+    animes,
+    genres,
+    songGenres,
+    songArtists,
+    songLyrics,
+} from '../../models/schema.js';
 import { deleteMedia } from '../../utils/mediaManager.js';
 import { logger } from '../../utils/logger.js';
 
@@ -36,16 +44,21 @@ export const getAllSongs = async (req, res) => {
             .select({
                 id: songs.id,
                 title: songs.title,
+                title_native: songs.titleNative,
                 file_path: songs.filePath,
                 cover_path: songs.coverPath,
                 song_type: songs.songType,
-                lyrics: songs.lyrics,
-                artist: artists.name,
+                theme_type: songs.themeType,
+                theme_sequence: songs.themeSequence,
+                lyrics: sql`COALESCE(${songs.lyrics}, ${songLyrics.romaji}, ${songLyrics.ja})`,
+                lyrics_status: songLyrics.status,
+                artist: sql`COALESCE(${artists.name}, 'Unknown Artist')`,
                 anime: animes.title,
             })
             .from(songs)
-            .innerJoin(artists, eq(songs.artistId, artists.id))
+            .leftJoin(artists, eq(songs.artistId, artists.id))
             .leftJoin(animes, eq(songs.animeId, animes.id))
+            .leftJoin(songLyrics, eq(songs.id, songLyrics.songId))
             .orderBy(desc(songs.id));
 
         res.status(200).json({ success: true, data: rows });
@@ -95,6 +108,16 @@ export const addSong = async (req, res) => {
                     durationSeconds: duration_seconds ? Number(duration_seconds) : null,
                 })
                 .returning({ id: songs.id });
+
+            await tx
+                .insert(songArtists)
+                .values({ songId: song.id, artistId: artist.id, displayOrder: 1 })
+                .onConflictDoNothing();
+
+            await tx
+                .insert(songLyrics)
+                .values({ songId: song.id, status: 'pending_fetch', fetchAttempts: 0 })
+                .onConflictDoNothing();
 
             if (genre?.trim()) {
                 const cleanGenre = genre.trim();
@@ -174,6 +197,11 @@ export const updateSong = async (req, res) => {
                 })
                 .where(eq(songs.id, songId));
 
+            await tx
+                .insert(songArtists)
+                .values({ songId, artistId: artist.id, displayOrder: 1 })
+                .onConflictDoNothing();
+
             await tx.delete(songGenres).where(eq(songGenres.songId, songId));
 
             if (genre?.trim()) {
@@ -210,9 +238,22 @@ export const deleteSong = async (req, res) => {
         }
 
         await db.delete(songs).where(eq(songs.id, songId));
-        await Promise.all([deleteMedia(currentSong.filePath), deleteMedia(currentSong.coverPath)]);
 
-        logger.info({ songId, adminId: req.user?.id }, 'Song deleted');
+        let shouldDeleteCover = false;
+        if (currentSong.coverPath) {
+            const [[otherSong], [otherAnime]] = await Promise.all([
+                db.select({ id: songs.id }).from(songs).where(eq(songs.coverPath, currentSong.coverPath)).limit(1),
+                db.select({ id: animes.id }).from(animes).where(eq(animes.coverPath, currentSong.coverPath)).limit(1),
+            ]);
+            shouldDeleteCover = !otherSong && !otherAnime;
+        }
+
+        await Promise.all([
+            deleteMedia(currentSong.filePath),
+            shouldDeleteCover ? deleteMedia(currentSong.coverPath) : Promise.resolve(),
+        ]);
+
+        logger.info({ songId, deletedCover: shouldDeleteCover, adminId: req.user?.id }, 'Song deleted');
         res.status(200).json({ success: true, message: 'Song and associated files deleted' });
     } catch (err) {
         logger.error({ err, songId }, 'Error deleting song');
@@ -312,7 +353,6 @@ export const autoGenerateLyrics = async (req, res) => {
         res.status(500).json({ success: false, message: 'Server error fetching auto-lyrics' });
     }
 };
-
 
 export const getMissingLyrics = async (req, res) => {
     try {

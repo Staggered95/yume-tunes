@@ -1,6 +1,14 @@
 import { eq, and, asc, desc, sql } from 'drizzle-orm';
 import { db } from '../config/db.js';
-import { playlists, playlistSongs, songs, artists } from '../models/schema.js';
+import {
+    playlists,
+    playlistSongs,
+    songs,
+    artists,
+    animes,
+    songLyrics,
+} from '../models/schema.js';
+import { songSelectFields } from '../utils/songSelect.js';
 import { logger } from '../utils/logger.js';
 
 const playlistSelect = {
@@ -93,22 +101,17 @@ const getPlaylistById = async (req, res) => {
 
         const songRows = await db
             .select({
-                id: songs.id,
-                title: songs.title,
+                ...songSelectFields,
                 artist_id: songs.artistId,
                 anime_id: songs.animeId,
-                file_path: songs.filePath,
-                cover_path: songs.coverPath,
-                lyrics: songs.lyrics,
-                song_type: songs.songType,
-                duration_seconds: songs.durationSeconds,
                 position_order: playlistSongs.positionOrder,
                 added_at: playlistSongs.addedAt,
-                artist: artists.name,
             })
             .from(songs)
             .innerJoin(playlistSongs, eq(songs.id, playlistSongs.songId))
-            .innerJoin(artists, eq(songs.artistId, artists.id))
+            .leftJoin(artists, eq(songs.artistId, artists.id))
+            .leftJoin(animes, eq(songs.animeId, animes.id))
+            .leftJoin(songLyrics, eq(songs.id, songLyrics.songId))
             .where(eq(playlistSongs.playlistId, playlistId))
             .orderBy(asc(playlistSongs.addedAt));
 

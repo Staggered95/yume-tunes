@@ -1,6 +1,7 @@
 import { eq, and, desc } from 'drizzle-orm';
 import { db } from '../../config/db.js';
-import { likedSongs, songs, animes, artists } from '../../models/schema.js';
+import { likedSongs, songs, animes, artists, songLyrics } from '../../models/schema.js';
+import { songSelectFields } from '../../utils/songSelect.js';
 import { logger } from '../../utils/logger.js';
 
 export const toggleLikeSong = async (req, res) => {
@@ -38,20 +39,14 @@ export const getLikedSongs = async (req, res) => {
     try {
         const rows = await db
             .select({
-                id: songs.id,
-                title: songs.title,
-                song_type: songs.songType,
-                duration_seconds: songs.durationSeconds,
-                file_path: songs.filePath,
-                cover_path: songs.coverPath,
-                anime: animes.title,
-                artist: artists.name,
+                ...songSelectFields,
                 liked_at: likedSongs.likedAt,
             })
             .from(likedSongs)
             .innerJoin(songs, eq(likedSongs.songId, songs.id))
-            .innerJoin(animes, eq(songs.animeId, animes.id))
-            .innerJoin(artists, eq(songs.artistId, artists.id))
+            .leftJoin(animes, eq(songs.animeId, animes.id))
+            .leftJoin(artists, eq(songs.artistId, artists.id))
+            .leftJoin(songLyrics, eq(songs.id, songLyrics.songId))
             .where(eq(likedSongs.userId, userId))
             .orderBy(desc(likedSongs.likedAt))
             .limit(limit)
