@@ -28,7 +28,7 @@ const getArtists = async (req, res) => {
                     SELECT COUNT(DISTINCT s.id)::int
                     FROM songs s
                     LEFT JOIN song_artists sa ON sa.song_id = s.id
-                    WHERE s.artist_id = ${artists.id} OR sa.artist_id = ${artists.id}
+                    WHERE s.artist_id = artists.id OR sa.artist_id = artists.id
                 )`,
                 profile_pic: sql`COALESCE(
                     ${artists.coverPath},
@@ -36,7 +36,7 @@ const getArtists = async (req, res) => {
                         SELECT s.cover_path
                         FROM songs s
                         LEFT JOIN song_artists sa ON sa.song_id = s.id
-                        WHERE (s.artist_id = ${artists.id} OR sa.artist_id = ${artists.id})
+                        WHERE (s.artist_id = artists.id OR sa.artist_id = artists.id)
                           AND s.cover_path IS NOT NULL
                         LIMIT 1
                     )
