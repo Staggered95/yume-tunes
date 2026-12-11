@@ -2,6 +2,7 @@ import React, { useState, useRef, useEffect } from 'react';
 import api from '../../api/axios';
 import { useToast } from '../../context/ToastContext';
 import ImageCropperModal from '../../minicomps/ImageCropperModal';
+import AudioTrimmerModal from '../../minicomps/AudioTrimmerModal';
 import { getMediaUrl } from '../../utils/media';
 
 const SongEditor = ({ initialData, onCancel, onSaveSuccess }) => {
@@ -24,6 +25,7 @@ const SongEditor = ({ initialData, onCancel, onSaveSuccess }) => {
     const [coverPreview, setCoverPreview] = useState(null);
 
     const [isCropperOpen, setIsCropperOpen] = useState(false);
+    const [isTrimmerOpen, setIsTrimmerOpen] = useState(false);
     const [rawImageSrc, setRawImageSrc] = useState(null);
 
     const audioInputRef = useRef(null);
@@ -166,6 +168,18 @@ const SongEditor = ({ initialData, onCancel, onSaveSuccess }) => {
                 />
             )}
 
+            {isTrimmerOpen && isEditMode && initialData?.file_path && (
+                <AudioTrimmerModal
+                    songId={initialData.id}
+                    audioUrl={getMediaUrl(initialData.file_path)}
+                    songTitle={formData.title || initialData.title}
+                    onTrimSuccess={(newDuration) =>
+                        setFormData((prev) => ({ ...prev, duration_seconds: newDuration }))
+                    }
+                    onClose={() => setIsTrimmerOpen(false)}
+                />
+            )}
+
             <div className="animate-fade-in max-w-4xl mx-auto">
                 <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between mb-8 gap-4 sm:gap-0">
                     <h2 className="text-2xl font-bold text-text-primary tracking-tight">
@@ -305,10 +319,21 @@ const SongEditor = ({ initialData, onCancel, onSaveSuccess }) => {
                                     <svg className="w-4 h-4 text-text-muted" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 19V6l12-3v13M9 19c-1.105 0-2-.895-2-2s.895-2 2-2 2 .895 2 2-.895 2-2 2zm12-3c-1.105 0-2-.895-2-2s.895-2 2-2 2 .895 2 2-.895 2-2 2zM9 10l12-3" /></svg>
                                     Select Audio File
                                 </button>
+
+                            {isEditMode && initialData?.file_path && !audioFile && (
+                                <button
+                                    type="button"
+                                    onClick={() => setIsTrimmerOpen(true)}
+                                    className="px-4 py-2 bg-accent-primary/15 hover:bg-accent-primary text-accent-primary hover:text-background-primary rounded-md text-sm font-bold transition-all duration-300 whitespace-nowrap"
+                                >
+                                Trim Audio
+                                </button>
+                            )}
                                 <span className="text-sm text-text-muted truncate w-full flex-1">
                                     {audioFile ? audioFile.name : (isEditMode ? 'Current audio file active' : 'No file selected')}
                                 </span>
                             </div>
+                            
                             <input type="file" ref={audioInputRef} onChange={handleAudioChange} accept="audio/*" className="hidden" />
                         </div>
 

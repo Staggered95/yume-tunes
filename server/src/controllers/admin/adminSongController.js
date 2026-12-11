@@ -1,3 +1,5 @@
+import path from 'node:path';
+import fs from 'node:fs/promises';
 import { eq, asc, desc, sql, and, or, ilike, isNull } from 'drizzle-orm';
 import { v2 as cloudinary } from 'cloudinary';
 import { db } from '../../config/db.js';
@@ -10,6 +12,7 @@ import {
     songArtists,
     songLyrics,
 } from '../../models/schema.js';
+import { trimAudioFile, shiftLrcTimestamps } from '../../utils/audioTrimmer.js';
 import { deleteMedia } from '../../utils/mediaManager.js';
 import { logger } from '../../utils/logger.js';
 
@@ -563,5 +566,92 @@ export const getMissingLyrics = async (req, res) => {
     } catch (err) {
         logger.error({ err }, 'Error fetching missing lyrics queue');
         res.status(500).json({ success: false, message: 'Server error fetching missing lyrics' });
+    }
+};
+
+
+async function resolveSongFilePath(dbFilePath) {
+    const clean = (dbFilePath || '').replace(/^\/+/, '');
+    const candidates = [
+        path.resolve(process.cwd(), clean),
+        path.resolve(process.cwd(), 'public', clean),
+    ];
+    for (const candidate of candidates) {
+        try {
+            await fs.access(candidate);
+            return candidate;
+        } catch {}
+    }
+    return null;
+}
+
+export const trimSongAudio = async (req, res) => {
+    const songId = parseInt(req.params.id, 10);
+    const start = Number(req.body.start);
+    const end = Number(req.body.end);
+    const fadeIn = Boolean(req.body.fadeIn);
+    const fadeOut = Boolean(req.body.fadeOut);
+    const shiftLyrics = Boolean(req.body.shiftLyrics);
+
+    if (!Number.isInteger(songId)) {
+        return res.status(400).json({ success: false, message: 'Invalid song ID' });
+    }
+
+    try {
+        const [song] = await db.select().from(songs).where(eq(songs.id, songId)).limit(1);
+        if (!song) {
+            return res.status(404).json({ success: false, message: 'Song not found' });
+        }
+
+        const diskPath = await resolveSongFilePath(song.filePath);
+        if (!diskPath) {
+            return res.status(404).json({ success: false, message: 'Audio file not found on server' });
+        }
+
+        const { durationSeconds } = await trimAudioFile({
+            filePath: diskPath,
+            start,
+            end,
+            fadeIn,
+            fadeOut,
+        });
+
+        await db
+            .update(songs)
+            .set({
+                durationSeconds,
+                ...(shiftLyrics && start > 0 && song.lyrics
+                    ? { lyrics: shiftLrcTimestamps(song.lyrics, -start) }
+                    : {}),
+            })
+            .where(eq(songs.id, songId));
+
+        if (shiftLyrics && start > 0) {
+            const [lyricsRow] = await db
+                .select()
+                .from(songLyrics)
+                .where(eq(songLyrics.songId, songId))
+                .limit(1);
+
+            if (lyricsRow) {
+                await db
+                    .update(songLyrics)
+                    .set({
+                        ja: shiftLrcTimestamps(lyricsRow.ja, -start),
+                        romaji: shiftLrcTimestamps(lyricsRow.romaji, -start),
+                        en: shiftLrcTimestamps(lyricsRow.en, -start),
+                    })
+                    .where(eq(songLyrics.songId, songId));
+            }
+        }
+
+        return res.status(200).json({
+            success: true,
+            duration_seconds: durationSeconds,
+            message: 'Audio trimmed successfully',
+        });
+    } catch (err) {
+        console.error('Trim audio error:', err);
+        return res.status(500).json({ success: false, message: err.message || 'Failed to trim audio' });
     }
 };

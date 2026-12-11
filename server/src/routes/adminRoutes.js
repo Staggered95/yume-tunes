@@ -57,5 +57,6 @@ router.delete('/banners/:id', adminOnly, contentController.deleteBanner);
 
 // Others
 router.get('/lyrics/missing', adminAndMod, adminController.getMissingLyrics);
+router.post('/songs/:id/trim', adminController.trimSongAudio);
 
 export default router;
