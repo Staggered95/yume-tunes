@@ -40,36 +40,51 @@ function stripParens(str = '') {
 }
 
 const SEARCH_ANIME_QUERY = `
-query SearchAnime($search: String!, $first: Int!) {
+fragment AnimeFields on Anime {
+  id
+  title { romaji english }
+  format
+  year
+  slug
+  series { nodes { slug name } }
+  images { nodes { link facet } }
+  animethemes {
+    type
+    sequence
+    slug
+    song {
+      id
+      title { romaji native }
+      performances {
+        as
+        alias
+        artist {
+          id
+          name { main native }
+          images { nodes { link facet } }
+        }
+        member {
+          id
+          name { main }
+        }
+      }
+    }
+  }
+}
+
+query SearchAnime($search: String!, $first: Int!, $seriesFirst: Int!) {
   animePagination(search: $search, first: $first) {
     data {
-      id
-      title { romaji english }
-      format
-      year
+      ...AnimeFields
+    }
+  }
+  seriesPagination(search: $search, first: $seriesFirst) {
+    data {
       slug
-      series { nodes { slug name } }
-      images { nodes { link facet } }
-      animethemes {
-        type
-        sequence
-        slug
-        song {
-          id
-          title { romaji native }
-          performances {
-            as
-            alias
-            artist {
-              id
-              name { main native }
-              images { nodes { link facet } }
-            }
-            member {
-              id
-              name { main }
-            }
-          }
+      name
+      anime(first: 25) {
+        nodes {
+          ...AnimeFields
         }
       }
     }
@@ -112,6 +127,49 @@ function mapArtists(performances = []) {
     return mapped;
 }
 
+function mapRawAnime(a, fallbackSeriesSlug = null) {
+    const animeMeta = {
+        animethemesId: a.id,
+        title: a.title?.romaji?.trim() || a.title?.english?.trim() || a.slug,
+        titleEnglish: a.title?.english?.trim() || null,
+        format: a.format || null,
+        releaseYear: a.year ?? null,
+        slug: a.slug,
+        seriesSlug: a.series?.nodes?.[0]?.slug || fallbackSeriesSlug,
+        coverUrl: pickCoverUrl(a.images),
+    };
+
+    const seenSongs = new Set();
+    const tracks = [];
+
+    for (const theme of a.animethemes || []) {
+        if (!theme?.song?.title?.romaji && !theme?.song?.title?.native) continue;
+
+        const songId = theme.song.id;
+        if (songId && seenSongs.has(songId)) continue;
+        if (songId) seenSongs.add(songId);
+
+        const themeType = theme.type ? theme.type.toUpperCase() : null;
+        const themeSequence = theme.sequence ?? 1;
+
+        tracks.push({
+            key: `${a.id}:${songId || theme.slug}`,
+            anime: animeMeta,
+            song: {
+                animethemesId: songId ?? null,
+                title: theme.song.title.romaji?.trim() || theme.song.title.native?.trim(),
+                titleNative: theme.song.title.native?.trim() || null,
+                themeType,
+                themeSequence,
+                songType: theme.slug || (themeType ? `${themeType}${themeSequence}` : null),
+            },
+            artists: mapArtists(theme.song.performances),
+        });
+    }
+
+    return { ...animeMeta, tracks };
+}
+
 // === 1. ANIMETHEMES SEARCH (GraphQL) ===
 export async function searchAnimeThemes(query, first = 10) {
     const res = await fetch(GRAPHQL_ENDPOINT, {
@@ -122,9 +180,9 @@ export async function searchAnimeThemes(query, first = 10) {
         },
         body: JSON.stringify({
             query: SEARCH_ANIME_QUERY,
-            variables: { search: query, first },
+            variables: { search: query, first, seriesFirst: 3 },
         }),
-        signal: AbortSignal.timeout(12000),
+        signal: AbortSignal.timeout(15000),
     });
 
     if (!res.ok) {
@@ -136,50 +194,38 @@ export async function searchAnimeThemes(query, first = 10) {
         throw new Error(`AnimeThemes GraphQL error: ${payload.errors[0].message}`);
     }
 
-    const rawAnimes = payload.data?.animePagination?.data || [];
+    const seenIds = new Set();
+    const directResults = [];
 
-    return rawAnimes.map((a) => {
-        const animeMeta = {
-            animethemesId: a.id,
-            title: a.title?.romaji?.trim() || a.title?.english?.trim() || a.slug,
-            titleEnglish: a.title?.english?.trim() || null,
-            format: a.format || null,
-            releaseYear: a.year ?? null,
-            slug: a.slug,
-            seriesSlug: a.series?.nodes?.[0]?.slug || null,
-            coverUrl: pickCoverUrl(a.images),
-        };
+    for (const a of payload.data?.animePagination?.data || []) {
+        if (!a?.id || seenIds.has(a.id)) continue;
+        seenIds.add(a.id);
+        directResults.push(mapRawAnime(a));
+    }
 
-        const seenSongs = new Set();
-        const tracks = [];
-
-        for (const theme of a.animethemes || []) {
-            if (!theme?.song?.title?.romaji && !theme?.song?.title?.native) continue;
-
-            const songId = theme.song.id;
-            if (songId && seenSongs.has(songId)) continue;
-            if (songId) seenSongs.add(songId);
-
-            const themeType = theme.type ? theme.type.toUpperCase() : null;
-            const themeSequence = theme.sequence ?? 1;
-
-            tracks.push({
-                key: `${a.id}:${songId || theme.slug}`,
-                anime: animeMeta,
-                song: {
-                    animethemesId: songId ?? null,
-                    title: theme.song.title.romaji?.trim() || theme.song.title.native?.trim(),
-                    titleNative: theme.song.title.native?.trim() || null,
-                    themeType,
-                    themeSequence,
-                    songType: theme.slug || (themeType ? `${themeType}${themeSequence}` : null),
-                },
-                artists: mapArtists(theme.song.performances),
-            });
+    const seriesExtras = [];
+    for (const series of payload.data?.seriesPagination?.data || []) {
+        for (const a of series?.anime?.nodes || []) {
+            if (!a?.id || seenIds.has(a.id)) continue;
+            seenIds.add(a.id);
+            seriesExtras.push(mapRawAnime(a, series.slug || null));
         }
+    }
 
-        return { ...animeMeta, tracks };
+    const queryTokens = normalizeText(query).split(' ').filter((t) => t.length >= 2);
+    const matchesQuery = (anime) => {
+        if (queryTokens.length === 0) return false;
+        const hay = normalizeText(`${anime.title} ${anime.titleEnglish || ''}`);
+        return queryTokens.every((tok) => hay.includes(tok));
+    };
+
+    seriesExtras.sort((a, b) => {
+        const matchDiff = Number(matchesQuery(b)) - Number(matchesQuery(a));
+        if (matchDiff !== 0) return matchDiff;
+        return (a.releaseYear ?? 9999) - (b.releaseYear ?? 9999);
     });
+
+    return [...directResults, ...seriesExtras];
 }
 
 // === 2. LRCLIB LOOKUP ===
