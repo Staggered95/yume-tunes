@@ -110,7 +110,7 @@ async function uploadRemoteCover(remoteUrl, prefix, id) {
 }
 
 async function backfillAnimes() {
-    let query = db.select().from(animes).where(isNull(animes.coverPath)).orderBy(asc(animes.id));
+    let query = db.select().from(animes).where(isNull(animes.animethemesId)).orderBy(asc(animes.id));
     if (LIMIT) query = query.limit(LIMIT);
     const rows = await query;
 
