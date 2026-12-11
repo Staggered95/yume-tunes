@@ -30,7 +30,8 @@
     "nodemailer": "^8.0.2",
     "pg": "^8.17.2",
     "pino": "^10.4.0",
-    "pino-http": "^11.0.0"
+    "pino-http": "^11.0.0",
+    "yt-search": "^2.13.1"
   },
   "overrides": {
     "multer-storage-cloudinary": {

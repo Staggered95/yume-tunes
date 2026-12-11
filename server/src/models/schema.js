@@ -1,5 +1,4 @@
-import { pgTable, serial, varchar, text, integer, boolean, timestamp, unique, real, index, foreignKey, smallint, primaryKey, check } from "drizzle-orm/pg-core"
-import { sql } from "drizzle-orm"
+import { pgTable, serial, varchar, text, integer, boolean, timestamp, unique, real, index, foreignKey, smallint, primaryKey, check, jsonb } from "drizzle-orm/pg-core";import { sql } from "drizzle-orm"
 
 
 
@@ -312,4 +311,46 @@ export const songSimilarities = pgTable("song_similarities", {
 		}).onDelete("cascade"),
 	primaryKey({ columns: [table.songId, table.similarSongId], name: "song_similarities_pkey"}),
 	check("song_similarities_check", sql`song_id <> similar_song_id`),
+]);
+
+export const ingestQueue = pgTable("ingest_queue", {
+	id: serial().primaryKey().notNull(),
+	submittedBy: integer("submitted_by"),
+	reviewedBy: integer("reviewed_by"),
+	status: varchar({ length: 20 }).default('pending').notNull(),
+	trackKey: varchar("track_key", { length: 255 }).notNull(),
+	animePayload: jsonb("anime_payload").notNull(),
+	songPayload: jsonb("song_payload").notNull(),
+	artistsPayload: jsonb("artists_payload").default(sql`'[]'::jsonb`).notNull(),
+	youtubeUrl: text("youtube_url").notNull(),
+	youtubeTitle: text("youtube_title"),
+	youtubeChannel: varchar("youtube_channel", { length: 255 }),
+	youtubeThumbnail: text("youtube_thumbnail"),
+	youtubeDuration: integer("youtube_duration"),
+	matchScore: integer("match_score"),
+	lrclibJa: text("lrclib_ja"),
+	lrclibAttempted: boolean("lrclib_attempted").default(false).notNull(),
+	songId: integer("song_id"),
+	notes: text(),
+	createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).default(sql`CURRENT_TIMESTAMP`).notNull(),
+	updatedAt: timestamp("updated_at", { withTimezone: true, mode: 'string' }).default(sql`CURRENT_TIMESTAMP`).notNull(),
+}, (table) => [
+	foreignKey({
+		columns: [table.submittedBy],
+		foreignColumns: [users.id],
+		name: "ingest_queue_submitted_by_fkey"
+	}).onDelete("set null"),
+	foreignKey({
+		columns: [table.reviewedBy],
+		foreignColumns: [users.id],
+		name: "ingest_queue_reviewed_by_fkey"
+	}).onDelete("set null"),
+	foreignKey({
+		columns: [table.songId],
+		foreignColumns: [songs.id],
+		name: "ingest_queue_song_id_fkey"
+	}).onDelete("set null"),
+	index("idx_ingest_queue_status").using("btree", table.status.asc().nullsLast(), table.createdAt.desc().nullsFirst()),
+	index("idx_ingest_queue_track_key").using("btree", table.trackKey.asc().nullsLast()),
+	check("ingest_queue_status_check", sql`status IN ('pending', 'approved', 'completed', 'rejected')`),
 ]);
