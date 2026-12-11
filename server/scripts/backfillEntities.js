@@ -51,11 +51,11 @@ query BackfillArtist($search: String!) {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-function normalize(str = '') {
-  return str
-    .toLowerCase()
-    .replace(/[^a-z0-9\u3040-\u30ff\u4e00-\u9faf]+/g, '')
-    .trim();
+function normalize(str) {
+    return (str || '')
+        .toLowerCase()
+        .replace(/[^a-z0-9\u3040-\u30ff\u4e00-\u9faf]+/g, '')
+        .trim();
 }
 
 function pickCoverUrl(imagesConnection) {
