@@ -160,7 +160,7 @@ async function pingApiAuth(apiUrl, apiKey) {
     return true;
 }
 
-async function runPreflight({ opts, apiKey, envLoaded, verboseOutput }) {
+async function runPreflight({ opts, apiKey, verboseOutput }) {
     let allOk = true;
     const nodeMajor = Number(process.versions.node.split('.')[0]);
     const nodeOk = nodeMajor >= 18;
@@ -196,7 +196,7 @@ async function runPreflight({ opts, apiKey, envLoaded, verboseOutput }) {
                 console.log(`  [FAIL] ${t.name.padEnd(9)} missing — ${t.hint}`);
             }
         }
-        console.log(`  [${keyOk ? 'OK' : 'FAIL'}] env       INGEST_API_KEY ${keyOk ? 'loaded' : `missing (checked ${path.join(REPO_ROOT, '.env')})`}${envLoaded ? '' : ' [.env not found]'}`);
+        console.log(`  [${keyOk ? 'OK' : 'FAIL'}] env       INGEST_API_KEY ${keyOk ? 'loaded' : 'missing'}`);
         if (keyOk) {
             console.log(`  [${apiOk ? 'OK' : 'FAIL'}] api       ${opts.apiUrl}${apiOk ? ' (authenticated)' : ` — ${apiErr}`}`);
         }
@@ -661,7 +661,6 @@ async function runQueueWorker(ctx) {
 
 
 async function main() {
-    const envLoaded = loadDotEnv();
     const opts = parseArgs(process.argv.slice(2));
 
     if (opts.help) {
@@ -673,7 +672,6 @@ async function main() {
     const preflight = await runPreflight({
         opts,
         apiKey,
-        envLoaded,
         verboseOutput: opts.check,
     });
 
