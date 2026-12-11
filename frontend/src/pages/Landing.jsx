@@ -86,7 +86,7 @@ useEffect(() => {
             {/* ✨ SUBTLE FOOTER ✨ */}
 <div className="absolute bottom-6 left-0 w-full flex flex-col sm:flex-row items-center justify-center gap-2 sm:gap-4 z-20 px-4">
     <p className="text-text-muted/60 text-xs font-semibold tracking-widest uppercase">
-        v2.0 Production Build
+        v3.0 Production Build
     </p>
     <span className="hidden sm:inline text-text-muted/30">•</span>
     <div className="flex items-center gap-4 text-xs font-semibold tracking-wider uppercase text-text-muted/70">

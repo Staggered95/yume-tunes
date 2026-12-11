@@ -8,11 +8,12 @@
 
 [![Website](https://img.shields.io/website?url=https%3A%2F%2Fyumetunes.duckdns.org&up_message=online&up_color=success&down_message=offline&down_color=red&label=YumeTunes)](https://yumetunes.duckdns.org)
 [![React](https://img.shields.io/badge/React-18.x-61DAFB?logo=react&logoColor=white)](#)
-[![Node.js](https://img.shields.io/badge/Node.js-20.x-339933?logo=nodedotjs&logoColor=white)](#)
+[![Node.js](https://img.shields.io/badge/Node.js-22.x-339933?logo=nodedotjs&logoColor=white)](#)
 [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-15.x-4169E1?logo=postgresql&logoColor=white)](#)
+[![Drizzle ORM](https://img.shields.io/badge/Drizzle-ORM-C5F74F?logo=drizzle&logoColor=black)](#)
 [![Docker](https://img.shields.io/badge/Docker-Alpine-2496ED?logo=docker&logoColor=white)](#)
 
-*Listen to iconic OSTs, sync lyrics, and vibe with the community.*<br>
+*Listen to iconic OSTs, sync multi-language lyrics, and vibe with the community.*<br>
 **[Explore the Live App](https://yumetunes.duckdns.org)**
 
 <br>
@@ -23,14 +24,13 @@
 
 ---
 
-
 ## ✨ Features & Architecture
 
-YumeTunes is a highly modular, responsive, full-stack PERN application designed with performance, UX, and robust DevOps practices in mind.
+YumeTunes is a modular, responsive, full-stack PERN application built with Drizzle ORM, an automated anime music ingestion pipeline, and production-ready Docker DevOps.
 
 ### 🤖 Telemetry & Smart Discovery
 YumeTunes doesn't just play music; it learns what you love.
-* **Intelligent Recommendations:** A Node.js backend engine analyzes user telemetry (listening history, skip rates, and playback duration) to serve highly customized daily recommendations.
+* **Intelligent Recommendations:** A Node.js backend engine analyzes user telemetry (listening history, skip rates, and playback duration) via scheduled `node-cron` jobs to serve customized daily recommendations.
 * **Continue Listening:** Instantly pick up where you left off with a dynamically generated feed based on your most recent active sessions.
 
 <div align="center">
@@ -47,11 +47,32 @@ YumeTunes doesn't just play music; it learns what you love.
   <img src="assets/lyrics-in-player-sm.jpg" alt="Mobile Player with Lyrics" width="30%" style="border-radius: 8px; margin-left: 2%;"/>
 </div>
 
+### 🚀 Automated Ingestion Pipeline (v3.0)
+* **AnimeThemes.moe GraphQL Integration:** Unified franchise and anime search (`animePagination` + `seriesPagination`) that pulls accurate season metadata, release years, formats, multi-artist credits (including character voice credits), and high-res covers.
+* **Smart Audio Sourcing & Queue:** Scores YouTube candidates via `yt-dlp` against official durations and metadata, with an Admin Panel approval queue (`--queue`) and direct CLI ingestion.
+* **Automated Synced Lyrics:** Fetches time-synced `.lrc` files from **LRCLIB** during ingestion.
+* **Cloudinary Auto-Routing:** Automatically optimizes uploaded covers to WebP and routes assets to `covers` (production) or `dev_covers` (development).
+
+### ⚙️ Content Management System (CMS)
+* **Catalog & Multi-Artist Management:** Full relational management for Animes, Artists (with `song_artists` join support and character credits), and Songs, including stale-entity filtering.
+* **Server-Side Audio Trimmer:** Built-in canvas waveform trimmer powered by **FFmpeg** inside the API container—supports silence auto-detection, 0.5s fade-in/out, and optional automatic LRC timestamp shifting.
+* **Multi-Language Lyrics Studio:** Dedicated editor for **Japanese**, **Romaji**, and **English** `.lrc` tracks with live tap-to-sync, keyboard shortcuts, and a `±ms`/`±s` bulk timestamp shifter.
+
+<div align="center">
+  <img src="assets/admin-page.png" alt="Admin Dashboard Desktop" width="65%" style="border-radius: 8px;"/>
+  <img src="assets/admin-sm.jpg" alt="Admin Dashboard Mobile" width="30%" style="border-radius: 8px; margin-left: 2%;"/>
+</div>
+<br>
+<div align="center">
+  <img src="assets/admin-add-times-lyrics.png" alt="Timed Lyrics Editor" width="49%" style="border-radius: 8px;"/>
+  <img src="assets/add-song.png" alt="Add Song Interface" width="49%" style="border-radius: 8px;"/>
+</div>
+
 ### 🎨 Dynamic UI & Personalization
 * **Mobile-First Responsive Design:** Flawlessly scales across desktop, tablet, and mobile devices with dedicated bottom navigation and responsive modals.
-* **Multi-Theme Engine:** 10+ dynamically injected themes featuring 5 premium color palettes, each with meticulously mapped Light and Dark mode variants, managed via a global `ThemeContext` and CSS variables.
-* **Interactive Library:** Curate Liked Songs, manage custom Playlists, and view your complete chronological Listening History.
-* **Smart Image Cropping:** Users can upload custom Profile Pictures and Banners using an integrated React Cropper, directly piped into **Cloudinary** for on-the-fly edge CDN compression.
+* **Multi-Theme Engine:** 10+ dynamically injected themes featuring 5 color palettes with Light and Dark variants, managed via `ThemeContext` and CSS variables.
+* **Interactive Library:** Curate Liked Songs, manage custom Playlists, and view chronological Listening History.
+* **Smart Image Cropping:** Integrated React Cropper piped into **Cloudinary** for on-the-fly CDN compression.
 
 <div align="center">
   <img src="assets/user-page.png" alt="Custom User Profile Page" width="49%" style="border-radius: 8px;"/>
@@ -64,27 +85,13 @@ YumeTunes doesn't just play music; it learns what you love.
   <img src="assets/settings-sm.jpg" alt="Mobile Settings" width="31%" style="border-radius: 8px;"/>
 </div>
 
-### 🛡️ Enterprise-Grade Security & Auth
-* **Dual-Token Architecture:** Highly secure JWT authentication utilizing short-lived Access Tokens alongside long-lived, HttpOnly Refresh Tokens.
-* **Silent Token Rotation:** Global Axios Interceptors automatically catch 401 Unauthorized errors, request a new access token in the background, and retry the failed request without interrupting the user's session.
-* **Role-Based Access Control (RBAC):** Strict middleware protecting administrative routes, with granular read/write/delete permissions separated across `User`, `Moderator`, and `Admin` tiers.
-
-### ⚙️ Content Management System (CMS)
-* **Catalog Management:** Dedicated interfaces to manage the complex relational database of Artists, Animes, and Songs. Fully functional on both desktop and mobile.
-* **Timed Lyrics Editor:** A specialized admin tool to perfectly sync `.lrc` formatted lyrics to audio timestamps.
-
-<div align="center">
-  <img src="assets/admin-page.png" alt="Admin Dashboard Desktop" width="65%" style="border-radius: 8px;"/>
-  <img src="assets/admin-sm.jpg" alt="Admin Dashboard Mobile" width="30%" style="border-radius: 8px; margin-left: 2%;"/>
-</div>
-<br>
-<div align="center">
-  <img src="assets/admin-add-times-lyrics.png" alt="Timed Lyrics Editor" width="49%" style="border-radius: 8px;"/>
-  <img src="assets/add-song.png" alt="Add Song Interface" width="49%" style="border-radius: 8px;"/>
-</div>
+### 🛡️ Security & Auth
+* **Dual-Token Architecture:** JWT authentication utilizing short-lived Access Tokens alongside long-lived, HttpOnly Refresh Tokens.
+* **Silent Token Rotation:** Global Axios Interceptors automatically catch `401 Unauthorized` responses, refresh the access token in the background, and retry seamlessly.
+* **Role-Based Access Control (RBAC):** Strict middleware separating `User`, `Moderator`, and `Admin` tiers, plus API-key protection for ingestion endpoints.
 
 ### 📊 Admin Analytics
-A comprehensive data visualization suite giving server administrators a bird's-eye view of platform health, user registration velocity, and global listening telemetry.
+A data visualization suite giving administrators a bird's-eye view of platform health, user registration velocity, and global listening telemetry.
 
 <div align="center">
   <img src="assets/analytics.png" alt="Analytics and Telemetry Dashboard" width="100%" style="border-radius: 8px;"/>
@@ -92,32 +99,86 @@ A comprehensive data visualization suite giving server administrators a bird's-e
 
 ---
 
+## 💻 Ingestion CLI & Maintenance Scripts
+
+### Setup & Environment
+Requires `INGEST_LOCAL_API_KEY` (for `--local`) or `INGEST_PROD_API_KEY` (for `--prod`) exported in your shell environment.
+
+```bash
+# First-time setup (creates scripts/.venv and installs yt-dlp)
+./scripts/ingest.sh --setup
+
+# Upgrade yt-dlp inside scripts/.venv
+./scripts/ingest.sh --update-ytdlp
+
+# Verify binaries, .env config, and API auth
+./scripts/ingest.sh --check
+
+```
+
+### Ingestion CLI Reference
+
+```text
+Usage:
+  ./scripts/ingest.sh [options]
+
+Options:
+  --anime <query>    Start interactive mode with an initial anime search
+  --batch <file>     Non-interactive batch ingest from a newline-separated file
+  --dry-run          Search + LRCLIB + YouTube scoring only (no download/upload)
+  --prod             Target production API
+  --local            Target local API
+  --url <url>        Target a custom API base URL
+  --check            Verify binaries, .env config, and API auth, then exit
+  --queue            Process your approved queue from the Admin Panel
+  -v, --verbose      Print top YouTube candidates and scoring reasons
+  -h, --help         Show this help message
+
+```
+
+### Entity Metadata Backfill
+
+Backfill missing covers and AnimeThemes metadata for legacy database records:
+
+```bash
+# Dry-run preview (inside Docker)
+docker compose exec api node scripts/backfillEntities.js --dry-run --limit=10
+
+# Live run (supports --only=animes or --only=artists)
+docker compose exec api node scripts/backfillEntities.js
+
+```
+
+---
+
 ## 🛠️ Technology Stack
 
 | Category | Technologies |
-|---|---|
+| --- | --- |
 | **Frontend** | React, Vite, Tailwind CSS, Context API |
-| **Backend** | Node.js, Express.js, RESTful APIs |
-| **Database** | PostgreSQL |
+| **Backend** | Node.js 22, Express.js, Drizzle ORM, FFmpeg |
+| **Database** | PostgreSQL 15 |
+| **Ingestion & Metadata** | AnimeThemes.moe GraphQL API, LRCLIB API, yt-dlp |
 | **Network/API** | Axios (Global Interceptors for Auth/Token Refresh) |
 | **Media Hosting** | Cloudinary CDN (On-the-fly WebP optimization) |
-| **DevOps & Cloud** | Docker (Alpine), AWS EC2, Nginx, DuckDNS, GitHub Actions |
-| **Security** | Let's Encrypt (Certbot HTTPS), CORS, JWT Dual-Token |
+| **DevOps & Cloud** | Docker (Alpine), Microsoft Azure VM, Nginx, DuckDNS, GitHub Actions |
+| **Security** | Let's Encrypt (Certbot HTTPS), CORS, JWT Dual-Token, RBAC |
 
 ---
 
 ## 🚀 DevOps & CI/CD Pipeline
 
-The infrastructure of YumeTunes is built for production, heavily utilizing Docker and automated workflows to ensure zero-downtime deployments on an AWS Free Tier instance.
-
-1. **Dockerized Environment:** The entire application runs on ultra-lightweight **Alpine Linux Docker images**, orchestrated via `docker-compose.yml`.
-2. **Nginx Reverse Proxy:** Nginx acts as the gatekeeper, automatically routing API requests to the Node backend while efficiently caching and serving assets.
-3. **Automated CI/CD:** Powered by **GitHub Actions**. Every push to the `main` branch triggers an automated sequence that connects to the AWS EC2 instance via SSH keys, pulls the latest code, and rebuilds the Docker containers.
-4. **Memory Management:** Configured with Linux Swap Files to ensure stable builds on low-memory cloud instances without locking up the server.
+1. **Dockerized Environment:** Runs on lightweight **Alpine Linux Docker images** (with `ffmpeg` bundled in the API image), orchestrated via `docker-compose.yml`.
+2. **Nginx Reverse Proxy:** Routes API traffic to the Node backend while serving and caching frontend assets over HTTPS.
+3. **Automated CI/CD:** Powered by **GitHub Actions**—pushes to `main` deploy directly to the Azure VM via SSH and rebuild containers.
+4. **Memory Management:** Configured with Linux Swap Files for stable builds on compact cloud instances.
 
 ---
 
-<div align="center">
-  <b>Built with <span style="color:#F87171">♥</span> for Anime Fans</b><br>
-  <sub>Designed and developed by Staggered95 </sub>
-</div>
+## 🙏 Credits & Acknowledgments
+
+* **[AnimeThemes.moe](https://animethemes.moe/)** — GraphQL API powering anime franchise search, theme metadata, artist credits, and cover art.
+* **[LRCLIB](https://lrclib.net/)** — Open-source synced lyrics database powering automated `.lrc` fetching.
+
+---
+
