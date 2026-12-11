@@ -48,6 +48,7 @@ const fetchSongs = ({ where, limit, offset }) => {
             season: songs.season,
             anime: animes.title,
             anime_english: animes.titleEnglish,
+            anime_cover_path: animes.coverPath,
             artist: sql`COALESCE(${artists.name}, 'Unknown Artist')`,
             artists: sql`COALESCE((
                 SELECT json_agg(
@@ -77,6 +78,7 @@ const fetchSongs = ({ where, limit, offset }) => {
             songs.id,
             animes.title,
             animes.titleEnglish,
+            animes.coverPath,
             artists.name,
             songLyrics.songId,
             songLyrics.ja,
