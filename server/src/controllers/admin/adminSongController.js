@@ -1,4 +1,4 @@
-import { eq, asc, desc, sql } from 'drizzle-orm';
+import { eq, asc, desc, sql, and, or, ilike, isNull } from 'drizzle-orm';
 import { v2 as cloudinary } from 'cloudinary';
 import { db } from '../../config/db.js';
 import {
@@ -52,30 +52,160 @@ async function deleteCoverIfUnused(coverPath) {
     return false;
 }
 
-export const getAllSongs = async (req, res) => {
-    try {
-        const rows = await db
-            .select({
-                id: songs.id,
-                title: songs.title,
-                title_native: songs.titleNative,
-                file_path: songs.filePath,
-                cover_path: songs.coverPath,
-                song_type: songs.songType,
-                theme_type: songs.themeType,
-                theme_sequence: songs.themeSequence,
-                lyrics: sql`COALESCE(${songs.lyrics}, ${songLyrics.romaji}, ${songLyrics.ja})`,
-                lyrics_status: songLyrics.status,
-                artist: sql`COALESCE(${artists.name}, 'Unknown Artist')`,
-                anime: animes.title,
-            })
-            .from(songs)
-            .leftJoin(artists, eq(songs.artistId, artists.id))
-            .leftJoin(animes, eq(songs.animeId, animes.id))
-            .leftJoin(songLyrics, eq(songs.id, songLyrics.songId))
-            .orderBy(desc(songs.id));
+function parseArtistsInput(body) {
+    if (body.artists) {
+        try {
+            const parsed = typeof body.artists === 'string' ? JSON.parse(body.artists) : body.artists;
+            if (Array.isArray(parsed)) {
+                const cleaned = parsed
+                    .map((a) => ({
+                        name: (typeof a === 'string' ? a : a?.name || '').trim(),
+                        as_character: (typeof a === 'object' ? a?.as_character || '' : '').trim() || null,
+                    }))
+                    .filter((a) => a.name.length > 0);
+                if (cleaned.length > 0) return cleaned;
+            }
+        } catch {
+            // Fall through to artist_name
+        }
+    }
+    if (body.artist_name?.trim()) {
+        return [{ name: body.artist_name.trim(), as_character: null }];
+    }
+    return [];
+}
 
-        res.status(200).json({ success: true, data: rows });
+
+export const getAllSongs = async (req, res) => {
+    const page = Math.max(1, parseInt(req.query.page, 10) || 1);
+    const limit = Math.min(100, Math.max(1, parseInt(req.query.limit, 10) || 20));
+    const offset = (page - 1) * limit;
+    const search = (req.query.search || '').trim();
+    const filter = (req.query.filter || 'all').trim();
+
+    try {
+        const conditions = [];
+
+        if (search) {
+            const pattern = `%${search}%`;
+            conditions.push(
+                or(
+                    ilike(songs.title, pattern),
+                    ilike(songs.titleNative, pattern),
+                    ilike(animes.title, pattern),
+                    ilike(animes.titleEnglish, pattern),
+                    ilike(artists.name, pattern),
+                    sql`EXISTS (
+                        SELECT 1 FROM song_artists sa
+                        JOIN artists a ON a.id = sa.artist_id
+                        WHERE sa.song_id = songs.id AND a.name ILIKE ${pattern}
+                    )`
+                )
+            );
+        }
+
+        switch (filter) {
+            case 'no_lyrics':
+                conditions.push(
+                    sql`(songs.lyrics IS NULL OR btrim(songs.lyrics) = '')
+                        AND (song_lyrics.ja IS NULL OR btrim(song_lyrics.ja) = '')
+                        AND (song_lyrics.romaji IS NULL OR btrim(song_lyrics.romaji) = '')
+                        AND (song_lyrics.en IS NULL OR btrim(song_lyrics.en) = '')`
+                );
+                break;
+            case 'lyrics_pending':
+                conditions.push(eq(songLyrics.status, 'pending_fetch'));
+                break;
+            case 'lyrics_failed':
+                conditions.push(eq(songLyrics.status, 'not_found'));
+                break;
+            case 'no_cover':
+                conditions.push(sql`(songs.cover_path IS NULL OR btrim(songs.cover_path) = '')`);
+                break;
+            case 'no_anime':
+                conditions.push(isNull(songs.animeId));
+                break;
+            case 'no_duration':
+                conditions.push(sql`(songs.duration_seconds IS NULL OR songs.duration_seconds <= 0)`);
+                break;
+            case 'legacy':
+                conditions.push(isNull(songs.animethemesId));
+                break;
+            default:
+                break;
+        }
+
+        const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
+
+        const [countResult, rows] = await Promise.all([
+            db
+                .select({ total: sql`COUNT(*)::int` })
+                .from(songs)
+                .leftJoin(artists, eq(songs.artistId, artists.id))
+                .leftJoin(animes, eq(songs.animeId, animes.id))
+                .leftJoin(songLyrics, eq(songs.id, songLyrics.songId))
+                .where(whereClause),
+            db
+                .select({
+                    id: songs.id,
+                    title: songs.title,
+                    title_native: songs.titleNative,
+                    file_path: songs.filePath,
+                    cover_path: songs.coverPath,
+                    song_type: songs.songType,
+                    theme_type: songs.themeType,
+                    theme_sequence: songs.themeSequence,
+                    duration_seconds: songs.durationSeconds,
+                    lyrics: sql`COALESCE(${songs.lyrics}, ${songLyrics.romaji}, ${songLyrics.ja})`,
+                    lyrics_ja: songLyrics.ja,
+                    lyrics_romaji: songLyrics.romaji,
+                    lyrics_en: songLyrics.en,
+                    lyrics_status: songLyrics.status,
+                    artist: sql`COALESCE(${artists.name}, 'Unknown Artist')`,
+                    artists: sql`COALESCE((
+                        SELECT json_agg(
+                            json_build_object(
+                                'id', a.id,
+                                'name', a.name,
+                                'as_character', sa.as_character,
+                                'display_order', sa.display_order
+                            ) ORDER BY sa.display_order ASC
+                        )
+                        FROM song_artists sa
+                        JOIN artists a ON a.id = sa.artist_id
+                        WHERE sa.song_id = songs.id
+                    ), '[]'::json)`,
+                    genre: sql`(
+                        SELECT g.name
+                        FROM song_genres sg
+                        JOIN genres g ON g.id = sg.genre_id
+                        WHERE sg.song_id = songs.id
+                        LIMIT 1
+                    )`,
+                    anime: animes.title,
+                })
+                .from(songs)
+                .leftJoin(artists, eq(songs.artistId, artists.id))
+                .leftJoin(animes, eq(songs.animeId, animes.id))
+                .leftJoin(songLyrics, eq(songs.id, songLyrics.songId))
+                .where(whereClause)
+                .orderBy(desc(songs.id))
+                .limit(limit)
+                .offset(offset),
+        ]);
+
+        const total = countResult[0]?.total || 0;
+
+        res.status(200).json({
+            success: true,
+            data: rows,
+            pagination: {
+                page,
+                limit,
+                total,
+                totalPages: Math.max(1, Math.ceil(total / limit)),
+            },
+        });
     } catch (err) {
         logger.error({ err }, 'Error fetching all songs');
         res.status(500).json({ success: false, message: 'Server error fetching songs' });
@@ -83,7 +213,12 @@ export const getAllSongs = async (req, res) => {
 };
 
 export const addSong = async (req, res) => {
-    const { title, artist_name, anime_title, song_type, duration_seconds, genre } = req.body;
+    const { title, anime_title, song_type, duration_seconds, genre } = req.body;
+    const artistList = parseArtistsInput(req.body);
+
+    if (!title?.trim() || artistList.length === 0) {
+        return res.status(400).json({ success: false, message: 'Title and at least one artist are required' });
+    }
 
     try {
         const audioPath = `/audio/${req.files['audio_file'][0].filename}`;
@@ -94,18 +229,24 @@ export const addSong = async (req, res) => {
         }
 
         const newSongId = await db.transaction(async (tx) => {
-            const [artist] = await tx
-                .insert(artists)
-                .values({ name: artist_name })
-                .onConflictDoUpdate({ target: artists.name, set: { name: artist_name } })
-                .returning({ id: artists.id });
+            const resolvedArtists = [];
+            for (const entry of artistList) {
+                const [artist] = await tx
+                    .insert(artists)
+                    .values({ name: entry.name })
+                    .onConflictDoUpdate({ target: artists.name, set: { name: entry.name } })
+                    .returning({ id: artists.id });
+                resolvedArtists.push({ id: artist.id, as_character: entry.as_character });
+            }
+
+            const primaryArtistId = resolvedArtists[0].id;
 
             let animeId = null;
             if (anime_title?.trim()) {
                 const [anime] = await tx
                     .insert(animes)
-                    .values({ title: anime_title, artistId: artist.id })
-                    .onConflictDoUpdate({ target: animes.title, set: { title: anime_title } })
+                    .values({ title: anime_title.trim(), artistId: primaryArtistId })
+                    .onConflictDoUpdate({ target: animes.title, set: { title: anime_title.trim() } })
                     .returning({ id: animes.id });
                 animeId = anime.id;
             }
@@ -113,8 +254,8 @@ export const addSong = async (req, res) => {
             const [song] = await tx
                 .insert(songs)
                 .values({
-                    title,
-                    artistId: artist.id,
+                    title: title.trim(),
+                    artistId: primaryArtistId,
                     animeId,
                     filePath: audioPath,
                     coverPath,
@@ -123,10 +264,17 @@ export const addSong = async (req, res) => {
                 })
                 .returning({ id: songs.id });
 
-            await tx
-                .insert(songArtists)
-                .values({ songId: song.id, artistId: artist.id, displayOrder: 1 })
-                .onConflictDoNothing();
+            for (let i = 0; i < resolvedArtists.length; i++) {
+                await tx
+                    .insert(songArtists)
+                    .values({
+                        songId: song.id,
+                        artistId: resolvedArtists[i].id,
+                        asCharacter: resolvedArtists[i].as_character,
+                        displayOrder: i + 1,
+                    })
+                    .onConflictDoNothing();
+            }
 
             await tx
                 .insert(songLyrics)
@@ -157,7 +305,12 @@ export const addSong = async (req, res) => {
 
 export const updateSong = async (req, res) => {
     const songId = Number(req.params.id);
-    const { title, artist_name, anime_title, song_type, duration_seconds, genre } = req.body;
+    const { title, anime_title, song_type, duration_seconds, genre } = req.body;
+    const artistList = parseArtistsInput(req.body);
+
+    if (!title?.trim() || artistList.length === 0) {
+        return res.status(400).json({ success: false, message: 'Title and at least one artist are required' });
+    }
 
     try {
         const [currentSong] = await db
@@ -182,18 +335,24 @@ export const updateSong = async (req, res) => {
         }
 
         await db.transaction(async (tx) => {
-            const [artist] = await tx
-                .insert(artists)
-                .values({ name: artist_name })
-                .onConflictDoUpdate({ target: artists.name, set: { name: artist_name } })
-                .returning({ id: artists.id });
+            const resolvedArtists = [];
+            for (const entry of artistList) {
+                const [artist] = await tx
+                    .insert(artists)
+                    .values({ name: entry.name })
+                    .onConflictDoUpdate({ target: artists.name, set: { name: entry.name } })
+                    .returning({ id: artists.id });
+                resolvedArtists.push({ id: artist.id, as_character: entry.as_character });
+            }
+
+            const primaryArtistId = resolvedArtists[0].id;
 
             let animeId = null;
             if (anime_title?.trim()) {
                 const [anime] = await tx
                     .insert(animes)
-                    .values({ title: anime_title, artistId: artist.id })
-                    .onConflictDoUpdate({ target: animes.title, set: { title: anime_title } })
+                    .values({ title: anime_title.trim(), artistId: primaryArtistId })
+                    .onConflictDoUpdate({ target: animes.title, set: { title: anime_title.trim() } })
                     .returning({ id: animes.id });
                 animeId = anime.id;
             }
@@ -201,8 +360,8 @@ export const updateSong = async (req, res) => {
             await tx
                 .update(songs)
                 .set({
-                    title,
-                    artistId: artist.id,
+                    title: title.trim(),
+                    artistId: primaryArtistId,
                     animeId,
                     filePath: audioPath,
                     coverPath,
@@ -211,10 +370,18 @@ export const updateSong = async (req, res) => {
                 })
                 .where(eq(songs.id, songId));
 
-            await tx
-                .insert(songArtists)
-                .values({ songId, artistId: artist.id, displayOrder: 1 })
-                .onConflictDoNothing();
+            await tx.delete(songArtists).where(eq(songArtists.songId, songId));
+            for (let i = 0; i < resolvedArtists.length; i++) {
+                await tx
+                    .insert(songArtists)
+                    .values({
+                        songId,
+                        artistId: resolvedArtists[i].id,
+                        asCharacter: resolvedArtists[i].as_character,
+                        displayOrder: i + 1,
+                    })
+                    .onConflictDoNothing();
+            }
 
             await tx.delete(songGenres).where(eq(songGenres.songId, songId));
 

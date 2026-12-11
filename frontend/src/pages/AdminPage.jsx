@@ -22,6 +22,7 @@ const AdminPage = () => {
     const [isEditingSong, setIsEditingSong] = useState(false);
     const [isSyncingLyrics, setIsSyncingLyrics] = useState(false);
     const [currentSongData, setCurrentSongData] = useState(null);
+    const [songsRefreshKey, setSongsRefreshKey] = useState(0);
 
     const isAdmin = user?.role === 'admin';
 
@@ -49,31 +50,49 @@ const AdminPage = () => {
         setCurrentSongData(null);
     };
 
+    const handleSaveSuccess = () => {
+        setSongsRefreshKey((k) => k + 1);
+        closeSubViews();
+    };
+
     const renderContent = () => {
         if (activeTab === 'songs') {
-            if (isSyncingLyrics && currentSongData) {
-                return (
-                    <LyricsSyncer 
-                        songId={currentSongData.id}
-                        songTitle={currentSongData.title}
-                        songArtist={currentSongData.artist}
-                        audioUrl={currentSongData.file_path}
-                        initialLyrics={currentSongData.lyrics}
-                        onCancel={closeSubViews}
-                        onSaveSuccess={closeSubViews}
-                    />
-                );
-            }
-            if (isEditingSong) {
-                return (
-                    <SongEditor 
-                        initialData={currentSongData} 
-                        onCancel={closeSubViews} 
-                        onSaveSuccess={closeSubViews} 
-                    />
-                );
-            }
-            return <SongManager onAddNew={handleAddNew} onEditSong={handleEditSong} onSyncLyrics={handleSyncLyrics} />;
+            return (
+                <>
+                    <div className={isEditingSong ? 'hidden' : ''}>
+                        <SongManager
+                            refreshKey={songsRefreshKey}
+                            onAddNew={handleAddNew}
+                            onEditSong={handleEditSong}
+                            onSyncLyrics={handleSyncLyrics}
+                        />
+                    </div>
+
+                    {isEditingSong && (
+                        <SongEditor
+                            initialData={currentSongData}
+                            onCancel={closeSubViews}
+                            onSaveSuccess={handleSaveSuccess}
+                        />
+                    )}
+
+                    {isSyncingLyrics && currentSongData && (
+                        <LyricsSyncer
+                            songId={currentSongData.id}
+                            songTitle={currentSongData.title}
+                            songArtist={currentSongData.artist}
+                            audioUrl={currentSongData.file_path}
+                            initialLyrics={{
+                                ja: currentSongData.lyrics_ja || '',
+                                romaji: currentSongData.lyrics_romaji || currentSongData.lyrics || '',
+                                en: currentSongData.lyrics_en || '',
+                            }}
+                            onCancel={closeSubViews}
+                            onSaveSuccess={handleSaveSuccess}
+                        />
+                    )}
+                </>
+            );
         }
         
         switch (activeTab) {
