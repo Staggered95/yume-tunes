@@ -35,6 +35,7 @@ Options:
   --local            Target local API (${DEFAULT_LOCAL_URL})
   --url <url>        Target a custom API base URL
   --check            Verify binaries, .env config, and API auth, then exit
+  --queue            Add your approved list on admin panel
   -v, --verbose      Print top YouTube candidates and scoring reasons
   -h, --help         Show this help message
 
@@ -92,6 +93,8 @@ function parseArgs(argv) {
             const u = argv[++i];
             if (!u) throw new Error('--url requires a URL');
             opts.apiUrl = u.replace(/\/+$/, '');
+        } else if (arg === '--queue') {
+            opts.queue = true;
         } else {
             throw new Error(`Unknown option: ${arg} (run with --help)`);
         }
@@ -587,6 +590,76 @@ async function runInteractive(ctx) {
     }
 }
 
+async function runQueueWorker(ctx) {
+    const res = await fetch(`${ctx.opts.apiUrl}/ingest/queue/approved`, {
+        headers: { 'x-ingest-key': ctx.apiKey },
+    });
+    if (!res.ok) throw new Error(`Failed to fetch approved queue (${res.status})`);
+    const { data: items = [] } = await res.json();
+
+    if (items.length === 0) {
+        console.log('No approved tracks in queue.');
+        return;
+    }
+
+    console.log(`Found ${items.length} approved track(s) in queue.`);
+    let completed = 0;
+    let failed = 0;
+
+    for (const item of items) {
+        const title = item.songPayload?.title || `queue#${item.id}`;
+        console.log(`\n▶ [queue #${item.id}] ${title} — ${item.animePayload?.title || ''}`);
+        console.log(`  URL: ${item.youtubeUrl}`);
+
+        if (ctx.opts.dryRun) {
+            console.log('  [dry-run] Skipping download & upload.');
+            continue;
+        }
+
+        const workDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'yumetunes-queue-'));
+        try {
+            console.log('  Downloading & normalizing...');
+            const audio = await downloadAndNormalize(ctx.ytdlpBin, item.youtubeUrl, workDir);
+            const metadata = {
+                anime: item.animePayload,
+                song: {
+                    ...item.songPayload,
+                    durationSeconds: audio.durationSeconds,
+                    sourceUrl: item.youtubeUrl,
+                },
+                artists: item.artistsPayload || [],
+                lyrics: {
+                    ja: item.lrclibJa || null,
+                    lrclibAttempted: Boolean(item.lrclibAttempted),
+                },
+            };
+
+            const uploaded = await uploadTrackToServer(ctx.opts.apiUrl, ctx.apiKey, audio.filePath, metadata);
+            await fetch(`${ctx.opts.apiUrl}/ingest/queue/${item.id}/complete`, {
+                method: 'PATCH',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'x-ingest-key': ctx.apiKey,
+                },
+                body: JSON.stringify({ songId: uploaded.songId || null }),
+            });
+
+            console.log(`  ✓ Completed! songId=${uploaded.songId}`);
+            completed++;
+        } catch (err) {
+            console.error(`  ✗ Failed queue #${item.id} ("${title}"): ${err.message}`);
+            failed++;
+        } finally {
+            await fsp.rm(workDir, { recursive: true, force: true });
+        }
+
+        await sleep(2000 + Math.floor(Math.random() * 2000));
+    }
+
+    console.log(`\nQueue run complete: ${completed} completed, ${failed} failed.`);
+}
+
+
 async function main() {
     const envLoaded = loadDotEnv();
     const opts = parseArgs(process.argv.slice(2));
@@ -615,7 +688,10 @@ async function main() {
     console.log(`Target API: ${opts.apiUrl}${opts.dryRun ? ' (DRY RUN)' : ''}`);
 
     const ctx = { ytdlpBin: preflight.ytdlpBin, opts, apiKey };
-    if (opts.batchFile) {
+
+    if (opts.queue) {
+        await runQueueWorker(ctx);
+    } else if (opts.batchFile) {
         await runBatch(opts.batchFile, ctx);
     } else {
         await runInteractive(ctx);

@@ -1,7 +1,7 @@
 import express from 'express';
 import verifyIngestKey from '../middleware/verifyIngestKey.js';
 import ingestUpload from '../middleware/ingestUpload.js';
-import verifyToken from '../middleware/authMiddleware.js';
+import verifyToken from '../middleware/verifyToken.js';
 import authorizeRoles from '../middleware/authorizeRoles.js';
 import { checkExisting, ingestSong } from '../controllers/ingestController.js';
 import {
