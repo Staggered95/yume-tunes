@@ -29,10 +29,23 @@ function pickBestMatch(results) {
 
 export async function lookupLrclib(song, artists) {
     const primary = artists[0];
+
+    // Don't query LRCLIB with no artist — bare titles return unrelated songs and poison duration
+    if (!primary?.name && !primary?.nameNative) {
+        return {
+            lrclibAttempted: false,
+            referenceDuration: null,
+            ja: null,
+            matchedTitle: null,
+        };
+    }
+
+    const isMultiWordTitle = (song.title || '').trim().split(/\s+/).length >= 2;
     const attempts = [
         [song.title, primary?.name],
         song.titleNative ? [song.titleNative, primary?.nameNative || primary?.name] : null,
-        [song.title, null],
+        primary?.asCharacter ? [song.title, primary.asCharacter] : null,
+        isMultiWordTitle ? [song.title, null] : null,
     ].filter(Boolean);
 
     try {
@@ -45,12 +58,23 @@ export async function lookupLrclib(song, artists) {
                     lrclibAttempted: true,
                     referenceDuration: duration >= 115 ? Math.round(duration) : null,
                     ja: best.syncedLyrics?.trim() || null,
+                    matchedTitle: best.trackName?.trim() || null,
                 };
             }
         }
     } catch {
-        return { lrclibAttempted: false, referenceDuration: null, ja: null };
+        return {
+            lrclibAttempted: false,
+            referenceDuration: null,
+            ja: null,
+            matchedTitle: null,
+        };
     }
 
-    return { lrclibAttempted: true, referenceDuration: null, ja: null };
+    return {
+        lrclibAttempted: true,
+        referenceDuration: null,
+        ja: null,
+        matchedTitle: null,
+    };
 }

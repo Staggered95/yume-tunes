@@ -18,7 +18,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '../..');
 const DEFAULT_LOCAL_URL = 'http://localhost:5000';
 const DEFAULT_PROD_URL = 'https://yumetunes.duckdns.org/api';
-const MIN_AUTO_SCORE = 35;
+const MIN_AUTO_SCORE = 45;
 
 function printHelp() {
     console.log(`
@@ -134,6 +134,8 @@ function parseSelection(answer, max) {
     }
     return [...indices].sort((a, b) => a - b);
 }
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function pingApiAuth(apiUrl, apiKey) {
     const res = await fetch(`${apiUrl}/ingest/check`, {
@@ -252,21 +254,24 @@ async function uploadTrackToServer(apiUrl, apiKey, m4aPath, metadata) {
 
 async function processTrack({ track, ytdlpBin, opts, apiKey, rl, interactive }) {
     const artistLabel = fmtArtists(track.artists);
+    const hasArtist = track.artists.length > 0;
     console.log(`\n▶ [${track.song.songType || '?'}] ${track.song.title} — ${artistLabel}`);
 
     // 1. LRCLIB lookup
     const lrc = await lookupLrclib(track.song, track.artists);
     console.log(
-        `  LRCLIB: refDuration=${fmtTime(lrc.referenceDuration)}, syncedJa=${lrc.ja ? 'yes' : 'no'}`
+        `  LRCLIB: refDuration=${fmtTime(lrc.referenceDuration)}, syncedJa=${lrc.ja ? 'yes' : 'no'}${lrc.matchedTitle ? `, title="${lrc.matchedTitle}"` : ''}`
     );
 
     // 2. YouTube search + scoring
+    const extraTitles = lrc.matchedTitle ? [lrc.matchedTitle] : [];
     const candidates = await findBestYouTubeCandidates(
         ytdlpBin,
         track.song,
         track.artists,
         lrc.referenceDuration,
-        track.anime
+        track.anime,
+        extraTitles
     );
     const valid = candidates.filter((c) => !c.rejected);
     let chosen = valid[0];
@@ -280,13 +285,25 @@ async function processTrack({ track, ytdlpBin, opts, apiKey, rl, interactive }) 
         });
     }
 
-    if (!chosen || chosen.score < MIN_AUTO_SCORE || !chosen.exactTitle) {
-        if (!interactive) {
-            console.log(`  ✗ No confident YouTube match (best score: ${chosen?.score ?? 'none'}). Skipping.`);
-            return { status: 'failed', reason: 'no_yt_match', track };
-        }
+    const isConfident = Boolean(
+        chosen &&
+        chosen.score >= MIN_AUTO_SCORE &&
+        (chosen.exactTitle || (chosen.isTopic && chosen.artistMatch && chosen.durationDiff !== null && chosen.durationDiff <= 3))
+    );
 
-        console.log('  Low confidence / no auto-match. Top candidates:');
+    if (!chosen) {
+        if (!interactive) {
+            console.log('  ✗ No valid YouTube candidates found. Skipping.');
+            return { status: 'failed', reason: 'no_yt_candidates', track };
+        }
+        const manualUrl = (await rl.question('  No valid YT candidates. Paste a YouTube URL or Enter to skip: ')).trim();
+        if (!/^https?:\/\//i.test(manualUrl)) return { status: 'skipped', track };
+        chosen = {
+            url: manualUrl, title: 'Manual URL', channel: 'Manual',
+            duration: 0, score: 100, exactTitle: true, durationDiff: null, reasons: ['manual'],
+        };
+    } else if (!isConfident && interactive) {
+        console.log('  Low confidence / needs review. Top candidates:');
         const preview = candidates.slice(0, 5);
         preview.forEach((c, i) => {
             console.log(
@@ -297,7 +314,10 @@ async function processTrack({ track, ytdlpBin, opts, apiKey, rl, interactive }) 
         const choice = (await rl.question('  Pick 1-5, paste a YouTube URL, or Enter to skip: ')).trim();
         if (!choice) return { status: 'skipped', track };
         if (/^https?:\/\//i.test(choice)) {
-            chosen = { url: choice, title: 'Manual URL', duration: 0, score: 100, reasons: ['manual'] };
+            chosen = {
+                url: choice, title: 'Manual URL', channel: 'Manual',
+                duration: 0, score: 100, exactTitle: true, durationDiff: null, reasons: ['manual'],
+            };
         } else {
             const idx = Number(choice) - 1;
             if (idx >= 0 && idx < preview.length) chosen = preview[idx];
@@ -305,14 +325,30 @@ async function processTrack({ track, ytdlpBin, opts, apiKey, rl, interactive }) 
         }
     }
 
+    const reviewReasons = [];
+    if (!chosen.exactTitle) reviewReasons.push('non_exact_title');
+    if (chosen.score < MIN_AUTO_SCORE) reviewReasons.push(`low_score(${chosen.score})`);
+    if (chosen.durationDiff !== null && chosen.durationDiff >= 25) {
+        reviewReasons.push(`duration_off_${chosen.durationDiff}s`);
+    }
+    if (!hasArtist && !chosen.animeMatch) reviewReasons.push('no_anime_match_without_artist');
+
+    const flags = {
+        needsReview: reviewReasons.length > 0,
+        reviewReasons,
+        unknownArtist: !hasArtist,
+        missingLyrics: !lrc.ja,
+    };
+
+    const reviewTag = flags.needsReview ? ' [NEEDS REVIEW]' : '';
     console.log(
-        `  YT match [score=${chosen.score}]: ${chosen.title} (${fmtTime(chosen.duration)}) — ${chosen.channel}`
+        `  YT match [score=${chosen.score}]${reviewTag}: ${chosen.title} (${fmtTime(chosen.duration)}) — ${chosen.channel}`
     );
     console.log(`  URL: ${chosen.url}`);
 
     if (opts.dryRun) {
         console.log('  [dry-run] Skipping download and upload.');
-        return { status: 'dry_run', track };
+        return { status: 'dry_run', track, chosen, flags };
     }
 
     // 3. Download + two-pass loudnorm in isolated temp dir
@@ -345,7 +381,7 @@ async function processTrack({ track, ytdlpBin, opts, apiKey, rl, interactive }) 
             return { status: 'skipped', track };
         }
         console.log(`  ✓ Uploaded! songId=${result.songId}, file=${result.filePath}`);
-        return { status: 'ingested', songId: result.songId, track };
+        return { status: 'ingested', songId: result.songId, track, chosen, flags };
     } finally {
         await fsp.rm(workDir, { recursive: true, force: true });
     }
@@ -363,7 +399,12 @@ async function runBatch(batchFile, ctx) {
         .filter((l) => l && !l.startsWith('#'));
 
     const seenKeys = new Set();
-    const failures = [];
+    const report = {
+        needs_review: [],
+        unknown_artist: [],
+        missing_lyrics: [],
+        failed: [],
+    };
     let ingested = 0;
 
     for (const q of queries) {
@@ -371,7 +412,7 @@ async function runBatch(batchFile, ctx) {
         const animes = await searchAnime(q, 5);
         if (animes.length === 0) {
             console.log('  No AnimeThemes results.');
-            failures.push({ query: q, reason: 'anime_not_found' });
+            report.failed.push({ query: q, reason: 'anime_not_found' });
             continue;
         }
 
@@ -391,20 +432,73 @@ async function runBatch(batchFile, ctx) {
         for (const track of missing) {
             try {
                 const res = await processTrack({ ...ctx, track, interactive: false });
-                if (res.status === 'ingested') ingested++;
-                else if (res.status === 'failed') failures.push({ query: q, track: track.song.title, reason: res.reason });
+                if (res.status === 'ingested' || res.status === 'dry_run') {
+                    if (res.status === 'ingested') ingested++;
+                    const entry = {
+                        songId: res.songId ?? null,
+                        anime: track.anime.title,
+                        songType: track.song.songType,
+                        track: track.song.title,
+                        matchedTitle: res.chosen.title,
+                        matchedChannel: res.chosen.channel,
+                        score: res.chosen.score,
+                        url: res.chosen.url,
+                    };
+                    if (res.flags.needsReview) {
+                        report.needs_review.push({ ...entry, reasons: res.flags.reviewReasons });
+                    }
+                    if (res.flags.unknownArtist) {
+                        report.unknown_artist.push(entry);
+                    }
+                    if (res.flags.missingLyrics) {
+                        report.missing_lyrics.push({
+                            songId: entry.songId,
+                            anime: entry.anime,
+                            songType: entry.songType,
+                            track: entry.track,
+                        });
+                    }
+                } else if (res.status === 'failed') {
+                    report.failed.push({ query: q, anime: track.anime.title, track: track.song.title, reason: res.reason });
+                }
             } catch (err) {
                 console.error(`  ✗ Error on "${track.song.title}": ${err.message}`);
-                failures.push({ query: q, track: track.song.title, reason: err.message });
+                report.failed.push({ query: q, anime: track.anime.title, track: track.song.title, reason: err.message });
             }
+        }
+
+        if (!ctx.opts.dryRun) {
+            const delayMs = 2000 + Math.floor(Math.random() * 2000);
+            await sleep(delayMs);
         }
     }
 
-    console.log(`\nBatch complete: ${ingested} ingested, ${failures.length} failed.`);
-    if (failures.length > 0) {
-        const logPath = path.join(REPO_ROOT, 'scripts/ingest/failed-ingest.json');
-        await fsp.writeFile(logPath, JSON.stringify(failures, null, 2));
-        console.log(`Failures saved to ${logPath}`);
+    const totalFlagged =
+        report.needs_review.length +
+        report.unknown_artist.length +
+        report.missing_lyrics.length +
+        report.failed.length;
+
+    console.log(
+        `\nBatch complete: ${ingested} ingested | ${report.needs_review.length} needs review | ${report.unknown_artist.length} unknown artist | ${report.missing_lyrics.length} missing lyrics | ${report.failed.length} failed.`
+    );
+
+    if (totalFlagged > 0) {
+        const logPath = path.join(REPO_ROOT, 'scripts/ingest/ingest-review.json');
+        const payload = {
+            generatedAt: new Date().toISOString(),
+            dryRun: ctx.opts.dryRun,
+            summary: {
+                ingested,
+                needs_review: report.needs_review.length,
+                unknown_artist: report.unknown_artist.length,
+                missing_lyrics: report.missing_lyrics.length,
+                failed: report.failed.length,
+            },
+            ...report,
+        };
+        await fsp.writeFile(logPath, JSON.stringify(payload, null, 2));
+        console.log(`Review report saved to ${logPath}`);
     }
 }
 

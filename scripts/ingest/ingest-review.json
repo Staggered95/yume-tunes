@@ -1,0 +1,47 @@
+{
+  "generatedAt": "2026-12-11T11:38:27.380Z",
+  "dryRun": false,
+  "summary": {
+    "ingested": 1,
+    "needs_review": 1,
+    "unknown_artist": 1,
+    "missing_lyrics": 1,
+    "failed": 0
+  },
+  "needs_review": [
+    {
+      "songId": 13,
+      "anime": "Ano Hi Mita Hana no Namae wo Bokutachi wa Mada Shiranai.",
+      "songType": "OP1-NoitaminA",
+      "track": "Circle Game",
+      "matchedTitle": "Galileo Galilei - Circle Game",
+      "matchedChannel": "Galileo Galilei Official",
+      "score": 55,
+      "url": "https://www.youtube.com/watch?v=nRicK0Tzjeg",
+      "reasons": [
+        "no_anime_match_without_artist"
+      ]
+    }
+  ],
+  "unknown_artist": [
+    {
+      "songId": 13,
+      "anime": "Ano Hi Mita Hana no Namae wo Bokutachi wa Mada Shiranai.",
+      "songType": "OP1-NoitaminA",
+      "track": "Circle Game",
+      "matchedTitle": "Galileo Galilei - Circle Game",
+      "matchedChannel": "Galileo Galilei Official",
+      "score": 55,
+      "url": "https://www.youtube.com/watch?v=nRicK0Tzjeg"
+    }
+  ],
+  "missing_lyrics": [
+    {
+      "songId": 13,
+      "anime": "Ano Hi Mita Hana no Namae wo Bokutachi wa Mada Shiranai.",
+      "songType": "OP1-NoitaminA",
+      "track": "Circle Game"
+    }
+  ],
+  "failed": []
+}
