@@ -9,10 +9,24 @@ const LANG_TABS = [
     { key: 'en', label: 'English' },
 ];
 
+const QUICK_SHIFTS = [-1, -0.5, -0.1, 0.1, 0.5, 1];
+
 const formatLrcTime = (timeInSeconds) => {
-    const min = Math.floor(timeInSeconds / 60);
-    const sec = (timeInSeconds % 60).toFixed(2);
-    return `[${min.toString().padStart(2, '0')}:${sec.padStart(5, '0')}]`;
+    const safe = Math.max(0, timeInSeconds || 0);
+    const totalCs = Math.round(safe * 100);
+    const min = Math.floor(totalCs / 6000);
+    const sec = Math.floor((totalCs % 6000) / 100);
+    const cs = totalCs % 100;
+    return `[${String(min).padStart(2, '0')}:${String(sec).padStart(2, '0')}.${String(cs).padStart(2, '0')}]`;
+};
+
+const shiftLrcText = (rawText, deltaSeconds) => {
+    if (!rawText || !deltaSeconds) return rawText;
+    return rawText.replace(/\[(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?\]/g, (_, m, s, frac = '00') => {
+        const div = frac.length === 3 ? 1000 : 100;
+        const current = parseInt(m, 10) * 60 + parseInt(s, 10) + parseInt(frac, 10) / div;
+        return formatLrcTime(Math.max(0, current + deltaSeconds));
+    });
 };
 
 const parseLrcText = (rawText) => {
@@ -62,11 +76,57 @@ const LyricsSyncer = ({ songId, songTitle, songArtist, audioUrl, initialLyrics, 
     const [isSaving, setIsSaving] = useState(false);
     const [isGenerating, setIsGenerating] = useState(false);
 
+    const [customShift, setCustomShift] = useState('');
+    const [shiftAllLangs, setShiftAllLangs] = useState(true);
+
     const audioRef = useRef(null);
     const activeLineRef = useRef(null);
 
     const rawText = lyricsMap[activeLang];
     const setRawText = (val) => setLyricsMap((prev) => ({ ...prev, [activeLang]: val }));
+
+    const applyShift = (deltaSeconds) => {
+        if (!Number.isFinite(deltaSeconds) || deltaSeconds === 0) return;
+
+        if (phase === 1) {
+            setLyricsMap((prev) => {
+                if (shiftAllLangs) {
+                    return {
+                        ja: shiftLrcText(prev.ja, deltaSeconds),
+                        romaji: shiftLrcText(prev.romaji, deltaSeconds),
+                        en: shiftLrcText(prev.en, deltaSeconds),
+                    };
+                }
+                return {
+                    ...prev,
+                    [activeLang]: shiftLrcText(prev[activeLang], deltaSeconds),
+                };
+            });
+            const sign = deltaSeconds > 0 ? '+' : '';
+            addToast(
+                `Shifted ${shiftAllLangs ? 'all languages' : activeLangLabel} by ${sign}${deltaSeconds}s`,
+                'info'
+            );
+        } else {
+            setSyncLines((prev) =>
+                prev.map((line) =>
+                    line.time !== null
+                        ? { ...line, time: Math.max(0, line.time + deltaSeconds) }
+                        : line
+                )
+            );
+        }
+    };
+
+    const handleCustomShiftSubmit = (e) => {
+        e.preventDefault();
+        const parsed = parseFloat(customShift);
+        if (!Number.isFinite(parsed) || parsed === 0) {
+            return addToast('Enter a non-zero offset in seconds (e.g. -1.5 or 0.25)', 'error');
+        }
+        applyShift(parsed);
+        setCustomShift('');
+    };
 
     const handleStartSync = () => {
         if (!rawText.trim()) return addToast('Please paste some lyrics first', 'error');
@@ -95,6 +155,8 @@ const LyricsSyncer = ({ songId, songTitle, songArtist, audioUrl, initialLyrics, 
     useEffect(() => {
         const handleKeyDown = (e) => {
             if (phase !== 2) return;
+            const tag = e.target?.tagName;
+            if (tag === 'INPUT' || tag === 'TEXTAREA') return;
 
             if (e.code === 'ArrowLeft') {
                 e.preventDefault();
@@ -216,6 +278,52 @@ const LyricsSyncer = ({ songId, songTitle, songArtist, audioUrl, initialLyrics, 
 
     const activeLangLabel = LANG_TABS.find((t) => t.key === activeLang)?.label;
 
+    const renderShiftBar = () => (
+        <div className="flex flex-wrap items-center gap-2 p-2.5 rounded-xl bg-background-primary border border-border text-xs">
+            <span className="font-bold text-text-muted uppercase tracking-wider mr-1">Shift:</span>
+            <div className="flex flex-wrap items-center gap-1">
+                {QUICK_SHIFTS.map((delta) => (
+                    <button
+                        key={delta}
+                        type="button"
+                        onClick={() => applyShift(delta)}
+                        className="px-2 py-1 rounded-md bg-background-secondary border border-border text-text-secondary hover:text-accent-primary hover:border-accent-primary font-mono font-bold transition-colors"
+                    >
+                        {delta > 0 ? `+${delta}s` : `${delta}s`}
+                    </button>
+                ))}
+            </div>
+
+            <form onSubmit={handleCustomShiftSubmit} className="flex items-center gap-1.5 ml-auto">
+                <input
+                    type="number"
+                    step="0.05"
+                    value={customShift}
+                    onChange={(e) => setCustomShift(e.target.value)}
+                    placeholder="±sec"
+                    className="w-20 bg-background-secondary border border-border rounded-md px-2 py-1 text-xs font-mono text-text-primary focus:border-accent-primary focus:outline-none"
+                />
+                <button
+                    type="submit"
+                    className="px-2.5 py-1 rounded-md bg-accent-primary/15 text-accent-primary hover:bg-accent-primary hover:text-background-primary font-bold transition-colors"
+                >
+                    Apply
+                </button>
+            </form>
+
+            {phase === 1 && (
+                <label className="flex items-center gap-1.5 text-text-secondary cursor-pointer select-none pl-1">
+                    <input
+                        type="checkbox"
+                        checked={shiftAllLangs}
+                        onChange={(e) => setShiftAllLangs(e.target.checked)}
+                    />
+                    All langs
+                </label>
+            )}
+        </div>
+    );
+
     return (
         <div className="fixed inset-0 z-[100] flex justify-center bg-black/80 backdrop-blur-sm p-2 sm:p-4 animate-in fade-in zoom-in-95 duration-200">
             <div className="bg-background-secondary border border-border rounded-2xl w-full max-w-4xl max-h-[95vh] flex flex-col overflow-hidden shadow-2xl">
@@ -234,8 +342,8 @@ const LyricsSyncer = ({ songId, songTitle, songArtist, audioUrl, initialLyrics, 
 
                 {/* PHASE 1 VIEW */}
                 {phase === 1 && (
-                    <div className="p-4 flex flex-col h-full overflow-hidden">
-                        <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 mb-3">
+                    <div className="p-4 flex flex-col h-full overflow-hidden gap-3">
+                        <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
                             <div className="flex items-center gap-2">
                                 {LANG_TABS.map((tab) => {
                                     const hasContent = Boolean(lyricsMap[tab.key]?.trim());
@@ -267,11 +375,13 @@ const LyricsSyncer = ({ songId, songTitle, songArtist, audioUrl, initialLyrics, 
                             </button>
                         </div>
 
+                        {renderShiftBar()}
+
                         <textarea
                             value={rawText}
                             onChange={(e) => setRawText(e.target.value)}
                             placeholder={`Paste ${activeLangLabel} raw text or .lrc data here...`}
-                            className="flex-1 w-full bg-background-primary border border-border rounded-xl p-4 text-sm text-text-primary focus:border-accent-primary focus:outline-none resize-none mb-4"
+                            className="flex-1 w-full bg-background-primary border border-border rounded-xl p-4 text-sm text-text-primary focus:border-accent-primary focus:outline-none resize-none"
                         />
 
                         <div className="flex gap-3 shrink-0">
@@ -299,21 +409,24 @@ const LyricsSyncer = ({ songId, songTitle, songArtist, audioUrl, initialLyrics, 
                 {phase === 2 && (
                     <div className="flex flex-col h-full overflow-hidden">
                         {/* Audio Controller */}
-                        <div className="bg-background-primary p-3 sm:p-4 border-b border-border flex items-center gap-3 shrink-0">
-                            <button
-                                onClick={togglePlay}
-                                className="w-10 h-10 sm:w-12 sm:h-12 rounded-full bg-accent-primary text-background-primary flex items-center justify-center font-black hover:scale-105 shrink-0 transition-transform shadow-md shadow-accent-primary/20"
-                            >
-                                {isPlaying ? '❚❚' : '▶'}
-                            </button>
-                            <audio
-                                ref={audioRef}
-                                src={getMediaUrl(audioUrl)}
-                                onPlay={() => setIsPlaying(true)}
-                                onPause={() => setIsPlaying(false)}
-                                className="w-full h-10 accent-accent-primary"
-                                controls
-                            />
+                        <div className="bg-background-primary p-3 sm:p-4 border-b border-border flex flex-col gap-2.5 shrink-0">
+                            <div className="flex items-center gap-3">
+                                <button
+                                    onClick={togglePlay}
+                                    className="w-10 h-10 sm:w-12 sm:h-12 rounded-full bg-accent-primary text-background-primary flex items-center justify-center font-black hover:scale-105 shrink-0 transition-transform shadow-md shadow-accent-primary/20"
+                                >
+                                    {isPlaying ? '❚❚' : '▶'}
+                                </button>
+                                <audio
+                                    ref={audioRef}
+                                    src={getMediaUrl(audioUrl)}
+                                    onPlay={() => setIsPlaying(true)}
+                                    onPause={() => setIsPlaying(false)}
+                                    className="w-full h-10 accent-accent-primary"
+                                    controls
+                                />
+                            </div>
+                            {renderShiftBar()}
                         </div>
 
                         {/* Lyrics List */}
