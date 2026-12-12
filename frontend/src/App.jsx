@@ -6,8 +6,7 @@ import Navbar from './components/Navbar';
 import Sidebar from './components/Sidebar';
 import HomePage from './pages/HomePage';
 import SearchResultPage from './pages/SearchResultPage';
-import GenreListPage from './pages/GenreListPage';
-import GenrePage from './pages/GenrePage';
+import CollectionPage from './pages/CollectionPage';
 import TagListPage from './pages/TagListPage';
 import TagPage from './pages/TagPage';
 import AnimeListPage from './pages/AnimeListPage';
@@ -106,6 +105,7 @@ const App = () => {
           <Route path="/tag/:tagName" element={<TagPage />} />
           <Route path="/genres" element={<Navigate to="/tags" replace />} />
           <Route path="/genre/:tagName" element={<TagPage />} />
+          <Route path="/collection/:slug" element={<CollectionPage />} />
 
           <Route path="/dmca" element={<DmcaPage />} />
           <Route path="/terms" element={<TermsPage />} />
