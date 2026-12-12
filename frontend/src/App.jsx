@@ -33,10 +33,18 @@ import DmcaPage from './pages/secondary/DmcaPage';
 import TermsPage from './pages/secondary/TermsPage';
 import PrivacyPage from './pages/secondary/PrivacyPage';
 import ReleaseChip from './minicomps/ReleaseChip';
+import DisclaimerModal, { DISCLAIMER_STORAGE_KEY } from './minicomps/DisclaimerModal';
 
 
 const MainLayout = () => {
   const [isPlayerOpen, setIsPlayerOpen] = useState(false);
+  const [disclaimerAck, setDisclaimerAck] = useState(() => {
+    try {
+      return localStorage.getItem(DISCLAIMER_STORAGE_KEY) === 'true';
+    } catch {
+      return false;
+    }
+  });
   const { currentSong } = useSongs();
 
   return (
@@ -47,12 +55,16 @@ const MainLayout = () => {
       <main className='md:px-8 md:ml-20 transition-all duration-300 flex flex-col min-h-screen'>
         <ScrollToTop />
         <div className="flex-grow">
-          <Outlet /> {/*  This is where HomePage, AnimePage, etc., get rendered! */}
+          <Outlet />
         </div>
         <Footer />
       </main>
 
-      <ReleaseChip/>
+      <DisclaimerModal
+        isAcknowledged={disclaimerAck}
+        onAcknowledge={() => setDisclaimerAck(true)}
+      />
+      {disclaimerAck && <ReleaseChip />}
       
       <BottomPlayer onExpand={() => setIsPlayerOpen(true)} />
       <FullscreenPlayer 

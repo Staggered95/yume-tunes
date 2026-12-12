@@ -81,6 +81,9 @@ useEffect(() => {
                     <span className="relative z-10">Enter Sanctuary</span>
                     <div className="absolute inset-0 h-full w-full bg-white/20 scale-x-0 group-hover:scale-x-100 origin-left transition-transform duration-500 ease-out z-0"></div>
                 </button>
+                <p className="mt-4 text-xs text-text-muted/70 tracking-wide">
+                    Non-commercial personal project • All media belongs to its respective owners
+                </p>
             </div>
 
             {/* ✨ SUBTLE FOOTER ✨ */}
@@ -90,13 +93,16 @@ useEffect(() => {
     </p>
     <span className="hidden sm:inline text-text-muted/30">•</span>
     <div className="flex items-center gap-4 text-xs font-semibold tracking-wider uppercase text-text-muted/70">
-        <a href="https://yumetunes.duckdns.org/privacy.html" className="hover:text-accent-primary transition-colors">
-            Privacy Policy
-        </a>
-        <Link to="/terms" className="hover:text-accent-primary transition-colors">
-            Terms of Service
-        </Link>
-    </div>
+    <a href="https://yumetunes.duckdns.org/privacy.html" className="hover:text-accent-primary transition-colors">
+        Privacy Policy
+    </a>
+    <Link to="/terms" className="hover:text-accent-primary transition-colors">
+        Terms of Service
+    </Link>
+    <Link to="/dmca" className="hover:text-accent-primary transition-colors">
+        DMCA
+    </Link>
+</div>
 </div>
 
         </div>
