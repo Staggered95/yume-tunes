@@ -61,10 +61,14 @@ app.use(httpLogger);
 
 if (process.env.NODE_ENV !== 'production') {
     const __dirpath = path.dirname(fileURLToPath(import.meta.url));
-    app.use('/images/covers', express.static(path.join(__dirpath, '../../public/images/covers')));
-    app.use('/images/users', express.static(path.join(__dirpath, '../../public/images/users')));
-    app.use('/images/banners', express.static(path.join(__dirpath, '../../public/images/banners')));
-    app.use('/audio', express.static(path.join(__dirpath, '../../public/audio')));
+    app.use('/images/covers', express.static(path.join(__dirpath, '../public/images/covers')));
+    app.use('/images/users', express.static(path.join(__dirpath, '../public/images/users')));
+    app.use('/images/banners', express.static(path.join(__dirpath, '../public/images/banners')));
+    app.use('/audio', express.static(path.join(__dirpath, '../public/audio')));
+
+    app.use(['/audio', '/images'], (req, res) => {
+        res.redirect(302, `https://yumetunes.duckdns.org${req.originalUrl}`);
+    });
 }
 
 // Rate Limiters

@@ -9,30 +9,35 @@ const LiveLyrics = ({ lyrics, language }) => {
 
     // === 1. TIME TRACKER ===
     useEffect(() => {
-        const audio = audioRef.current;
-        if (!audio) return;
+    const audio = audioRef.current;
+    if (!audio) return;
 
-        const updateLoop = () => {
-            setTime(audio.currentTime);
-            rAFRef.current = requestAnimationFrame(updateLoop);
-        };
+    setTime(audio.currentTime || 0);
 
-        const handlePlay = () => rAFRef.current = requestAnimationFrame(updateLoop);
-        const handlePause = () => cancelAnimationFrame(rAFRef.current);
+    const updateLoop = () => {
+        setTime(audio.currentTime);
+        rAFRef.current = requestAnimationFrame(updateLoop);
+    };
 
-        if (!audio.paused) handlePlay();
+    const handlePlay = () => {
+        rAFRef.current = requestAnimationFrame(updateLoop);
+    };
+    const handlePause = () => cancelAnimationFrame(rAFRef.current);
+    const handleSeeked = () => setTime(audio.currentTime);
 
-        audio.addEventListener('play', handlePlay);
-        audio.addEventListener('pause', handlePause);
-        audio.addEventListener('seeked', () => setTime(audio.currentTime));
+    if (!audio.paused) handlePlay();
 
-        return () => {
-            cancelAnimationFrame(rAFRef.current);
-            audio.removeEventListener('play', handlePlay);
-            audio.removeEventListener('pause', handlePause);
-            audio.removeEventListener('seeked', () => setTime(audio.currentTime));
-        };
-    }, [audioRef]);
+    audio.addEventListener('play', handlePlay);
+    audio.addEventListener('pause', handlePause);
+    audio.addEventListener('seeked', handleSeeked);
+
+    return () => {
+        cancelAnimationFrame(rAFRef.current);
+        audio.removeEventListener('play', handlePlay);
+        audio.removeEventListener('pause', handlePause);
+        audio.removeEventListener('seeked', handleSeeked);
+    };
+}, [audioRef]);
 
     // === 2. ACTIVE LYRIC & SCROLLING ===
     const activeIndex = lyrics.findLastIndex(line => time >= line.time);

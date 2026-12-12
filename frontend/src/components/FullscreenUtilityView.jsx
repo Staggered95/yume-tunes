@@ -26,7 +26,7 @@ const readSavedLang = () => {
 
 const FullscreenUtilityView = ({ isOpen, onClose, onToggle, song }) => {
   const { isPlaying } = usePlayback();
-  const { queue, currentIndex, playQueue, reorderQueue } = useSongs();
+  const { queue, currentIndex, playQueue, reorderQueue, isDetailsLoading } = useSongs();
 
   const [activeTab, setActiveTab] = useState('queue');
   const [preferredLang, setPreferredLang] = useState(readSavedLang);
@@ -334,18 +334,25 @@ const FullscreenUtilityView = ({ isOpen, onClose, onToggle, song }) => {
               )}
 
               {activeTab === 'lyrics' && (
-                <div className="w-full">
-                  {lyrics.length > 0 ? (
-                    (isDesktop || isSheetExpanded) ? (
-                      <LiveLyrics lyrics={lyrics} language={activeLang || preferredLang} />
-                    ) : null
-                  ) : (
-                    <div className="flex h-[300px] items-center justify-center text-text-muted text-xs lg:text-sm font-bold tracking-widest uppercase text-center px-4">
-                      No Lyrics Available
-                    </div>
-                  )}
-                </div>
-              )}
+  <div className="w-full">
+    {lyrics.length > 0 ? (
+      (isDesktop || isSheetExpanded) ? (
+        <LiveLyrics lyrics={lyrics} language={activeLang || preferredLang} />
+      ) : null
+    ) : isDetailsLoading ? (
+      <div className="flex flex-col gap-5 px-4 md:px-10 py-12">
+        <div className="h-6 md:h-8 w-3/4 rounded-lg bg-background-primary/60 animate-pulse" />
+        <div className="h-6 md:h-8 w-5/6 rounded-lg bg-background-primary/60 animate-pulse" />
+        <div className="h-6 md:h-8 w-2/3 rounded-lg bg-background-primary/60 animate-pulse" />
+        <div className="h-6 md:h-8 w-4/5 rounded-lg bg-background-primary/60 animate-pulse" />
+      </div>
+    ) : (
+      <div className="flex h-[300px] items-center justify-center text-text-muted text-xs lg:text-sm font-bold tracking-widest uppercase text-center px-4">
+        No Lyrics Available
+      </div>
+    )}
+  </div>
+)}
             </div>
           </div>
         </div>

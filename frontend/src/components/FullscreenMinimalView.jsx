@@ -13,6 +13,7 @@ import {
   getAvailableLyricLangs,
   resolveSongLyrics,
 } from '../utils/songFormatters';
+import { useSongs } from '../context/SongContext';
 
 const LYRIC_LANG_STORAGE_KEY = 'yumetunes_lyric_lang';
 
@@ -26,6 +27,7 @@ const FullscreenMinimalView = ({ isOpen, onClose, onToggle, song }) => {
   });
 
   const availableLangs = useMemo(() => getAvailableLyricLangs(song), [song]);
+  const { isDetailsLoading } = useSongs();
 
   const { text: activeLyricText, activeLang } = useMemo(
     () => resolveSongLyrics(song, preferredLang),
@@ -152,15 +154,22 @@ const FullscreenMinimalView = ({ isOpen, onClose, onToggle, song }) => {
         </div>
 
         {/* Focused Lyrics */}
-        <div className="flex-1 min-w-0 min-h-0 w-full max-w-2xl lg:max-w-4xl xl:max-w-5xl h-44 md:h-full flex items-center">
-            {lyrics.length > 0 ? (
-                <LiveLyrics lyrics={lyrics} language={activeLang || preferredLang} />
-            ) : (
-                <div className="w-full text-center md:text-left text-text-muted text-xl md:text-2xl font-bold tracking-widest uppercase">
-                    No Lyrics Available
-                </div>
-            )}
+<div className="flex-1 min-w-0 min-h-0 w-full max-w-2xl lg:max-w-4xl xl:max-w-5xl h-44 md:h-full flex items-center">
+    {lyrics.length > 0 ? (
+        <LiveLyrics lyrics={lyrics} language={activeLang || preferredLang} />
+    ) : isDetailsLoading ? (
+        <div className="w-full flex flex-col gap-5 px-4 md:px-10">
+            <div className="h-7 md:h-10 w-3/4 rounded-lg bg-background-secondary animate-pulse" />
+            <div className="h-7 md:h-10 w-5/6 rounded-lg bg-background-secondary animate-pulse" />
+            <div className="h-7 md:h-10 w-2/3 rounded-lg bg-background-secondary animate-pulse" />
+            <div className="h-7 md:h-10 w-4/5 rounded-lg bg-background-secondary animate-pulse" />
         </div>
+    ) : (
+        <div className="w-full text-center md:text-left text-text-muted text-xl md:text-2xl font-bold tracking-widest uppercase">
+            No Lyrics Available
+        </div>
+    )}
+</div>
       </div>
 
       {/* 4. CONTROLS */}

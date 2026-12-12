@@ -30,7 +30,7 @@ function HomePage() {
     const fetchPublicData = async () => {
       setIsPublicLoading(true);
       try {
-        const { data } = await api.get('/home/data');
+        const { data } = await api.get('/home/data', { params: { slim: true } });
         if (data.success) {
           setTrending(data.data.trending || []);
           setThisSeason(data.data.thisSeason || []);
@@ -61,7 +61,7 @@ function HomePage() {
 
       setIsPrivateLoading(true);
       try {
-        const { data } = await api.get('/user/home-data');
+        const { data } = await api.get('/user/home-data', { params: { slim: true } });
         if (data.success) {
           setContinueListening(data.data.continueListening || []);
           setRecommendedSongs(data.data.recommended || []);

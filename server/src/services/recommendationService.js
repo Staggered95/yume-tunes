@@ -1,7 +1,7 @@
 import { query } from '../config/db.js';
 import { logger } from '../utils/logger.js';
 
-const ENRICHED_SONG_SELECT = `
+const SLIM_SONG_SELECT = `
     s.id,
     s.title,
     s.title_native,
@@ -10,13 +10,6 @@ const ENRICHED_SONG_SELECT = `
     s.theme_sequence,
     s.file_path,
     s.cover_path,
-    COALESCE(s.lyrics, sl.romaji, sl.ja) AS lyrics,
-    CASE WHEN sl.song_id IS NOT NULL THEN json_build_object(
-        'ja', sl.ja,
-        'romaji', sl.romaji,
-        'en', sl.en,
-        'status', sl.status
-    ) ELSE NULL END AS lyrics_languages,
     s.duration_seconds,
     s.season,
     an.title AS anime,
@@ -38,7 +31,25 @@ const ENRICHED_SONG_SELECT = `
     ), '[]'::json) AS artists
 `;
 
-export async function getColdStartFallback(userId, limit = 12, excludeSongIds = []) {
+const ENRICHED_SONG_SELECT = `
+    ${SLIM_SONG_SELECT},
+    COALESCE(s.lyrics, sl.romaji, sl.ja) AS lyrics,
+    CASE WHEN sl.song_id IS NOT NULL THEN json_build_object(
+        'ja', sl.ja,
+        'romaji', sl.romaji,
+        'en', sl.en,
+        'status', sl.status
+    ) ELSE NULL END AS lyrics_languages
+`;
+
+const getSelectParts = (slim) => ({
+    songSelect: slim ? SLIM_SONG_SELECT : ENRICHED_SONG_SELECT,
+    lyricsJoin: slim ? '' : 'LEFT JOIN public.song_lyrics sl ON sl.song_id = s.id',
+});
+
+export async function getColdStartFallback(userId, limit = 12, excludeSongIds = [], slim = false) {
+    const { songSelect, lyricsJoin } = getSelectParts(slim);
+
     const { rows } = await query(
         `
     WITH popularity AS (
@@ -83,25 +94,27 @@ export async function getColdStartFallback(userId, limit = 12, excludeSongIds = 
         ORDER BY pop_score DESC
         LIMIT $3
     )
-    SELECT ${ENRICHED_SONG_SELECT}
+    SELECT ${songSelect}
     FROM top_picks tp
     JOIN public.songs s ON s.id = tp.id
     LEFT JOIN public.artists a ON a.id = s.artist_id
     LEFT JOIN public.animes an ON an.id = s.anime_id
-    LEFT JOIN public.song_lyrics sl ON sl.song_id = s.id
+    ${lyricsJoin}
     ORDER BY tp.pop_score DESC
     `,
         [excludeSongIds, userId ?? null, limit]
     );
 
-    logger.debug({ userId, requested: limit, returned: rows.length }, 'Cold-start fallback served');
+    logger.debug({ userId, requested: limit, returned: rows.length, slim }, 'Cold-start fallback served');
     return rows;
 }
 
-export async function getForYouRecommendations(userId, limit = 12) {
+export async function getForYouRecommendations(userId, limit = 12, slim = false) {
     if (!userId) {
-        return getColdStartFallback(null, limit);
+        return getColdStartFallback(null, limit, [], slim);
     }
+
+    const { songSelect, lyricsJoin } = getSelectParts(slim);
 
     const { rows: personalized } = await query(
         `
@@ -131,33 +144,35 @@ export async function getForYouRecommendations(userId, limit = 12) {
         ORDER BY live_score DESC
         LIMIT $2
     )
-    SELECT ${ENRICHED_SONG_SELECT}
+    SELECT ${songSelect}
     FROM top_picks tp
     JOIN public.songs s ON s.id = tp.id
     LEFT JOIN public.artists a ON a.id = s.artist_id
     LEFT JOIN public.animes an ON an.id = s.anime_id
-    LEFT JOIN public.song_lyrics sl ON sl.song_id = s.id
+    ${lyricsJoin}
     ORDER BY tp.live_score DESC
     `,
         [userId, limit]
     );
 
     if (personalized.length >= limit) {
-        logger.debug({ userId, personalizedCount: personalized.length }, 'Personalized recommendations served');
+        logger.debug({ userId, personalizedCount: personalized.length, slim }, 'Personalized recommendations served');
         return personalized;
     }
 
     const existingIds = personalized.map((r) => r.id);
-    const fallback = await getColdStartFallback(userId, limit - personalized.length, existingIds);
+    const fallback = await getColdStartFallback(userId, limit - personalized.length, existingIds, slim);
 
     logger.debug(
-        { userId, personalizedCount: personalized.length, fallbackCount: fallback.length },
+        { userId, personalizedCount: personalized.length, fallbackCount: fallback.length, slim },
         'Hybrid recommendations served'
     );
     return [...personalized, ...fallback];
 }
 
-export async function getUpNextSongs(songId, userId = null, limit = 5) {
+export async function getUpNextSongs(songId, userId = null, limit = 5, slim = false) {
+    const { songSelect, lyricsJoin } = getSelectParts(slim);
+
     const { rows } = await query(
         `
     WITH picks AS (
@@ -180,18 +195,18 @@ export async function getUpNextSongs(songId, userId = null, limit = 5) {
     )
     SELECT
         p.id AS song_id,
-        ${ENRICHED_SONG_SELECT},
+        ${songSelect},
         p.score
     FROM picks p
     JOIN public.songs s ON s.id = p.id
     LEFT JOIN public.artists a ON a.id = s.artist_id
     LEFT JOIN public.animes an ON an.id = s.anime_id
-    LEFT JOIN public.song_lyrics sl ON sl.song_id = s.id
+    ${lyricsJoin}
     ORDER BY p.rank_score DESC
     `,
         [songId, userId, limit]
     );
 
-    logger.debug({ songId, userId, returned: rows.length }, 'Up-next songs served');
+    logger.debug({ songId, userId, returned: rows.length, slim }, 'Up-next songs served');
     return rows;
 }

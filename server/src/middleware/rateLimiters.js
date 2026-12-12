@@ -1,4 +1,4 @@
-import rateLimit from 'express-rate-limit';
+import { rateLimit } from 'express-rate-limit'
 
 const jsonHandler = (message) => (_req, res) => {
     res.status(429).json({ success: false, message });

@@ -25,8 +25,10 @@ const ArtistPage = () => {
         const encodedName = encodeURIComponent(artistName);
         
         const [songsRes, detailsRes] = await Promise.all([
-          api.get(`/songs/artist/${encodedName}`),
-          api.get(`/artists/${encodedName}`)
+          api.get('/songs/artist', {
+            params: { name: artistName, limit: 500, slim: true },
+          }),
+          api.get(`/artists/${encodedName}`),
         ]);
 
         setData({

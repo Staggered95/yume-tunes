@@ -58,7 +58,7 @@ const UserPage = () => {
     useEffect(() => {
         const fetchHistory = async () => {
             try {
-                const { data } = await api.get('/user/history');
+                const { data } = await api.get('/user/history', { params: { slim: true } });
                 if (data.success) setHistory(data.data);
             } catch (err) {
                 console.error("Failed to load history", err);
