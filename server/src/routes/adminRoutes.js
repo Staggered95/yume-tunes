@@ -1,6 +1,7 @@
 import express from 'express';
 import adminController from '../controllers/admin/index.js';
 import contentController from '../controllers/contentController.js';
+import collectionController from '../controllers/collectionController.js';
 import verifyToken from '../middleware/verifyToken.js';
 import authorizeRoles from '../middleware/authorizeRoles.js';
 import songUpload from '../middleware/songUpload.js';
@@ -54,6 +55,14 @@ router.get('/banners', adminAndMod, contentController.getBanners);
 router.post('/banners', adminAndMod, bannerUpload.single('banner_image'), contentController.addBanner);
 router.put('/banners/:id/toggle', adminAndMod, contentController.toggleBannerStatus);
 router.delete('/banners/:id', adminOnly, contentController.deleteBanner);
+
+// COLLECTIONS MANAGEMENT
+router.get('/collections', adminAndMod, collectionController.adminGetCollections);
+router.get('/collections/:id', adminAndMod, collectionController.adminGetCollectionById);
+router.post('/collections', adminAndMod, bannerUpload.single('cover_image'), collectionController.adminCreateCollection);
+router.put('/collections/:id', adminAndMod, bannerUpload.single('cover_image'), collectionController.adminUpdateCollection);
+router.put('/collections/:id/toggle', adminAndMod, collectionController.adminToggleCollection);
+router.delete('/collections/:id', adminOnly, collectionController.adminDeleteCollection);
 
 // Others
 router.get('/lyrics/missing', adminAndMod, adminController.getMissingLyrics);
