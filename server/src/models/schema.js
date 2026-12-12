@@ -354,3 +354,33 @@ export const ingestQueue = pgTable("ingest_queue", {
 	index("idx_ingest_queue_track_key").using("btree", table.trackKey.asc().nullsLast()),
 	check("ingest_queue_status_check", sql`status IN ('pending', 'approved', 'completed', 'rejected')`),
 ]);
+
+
+export const collections = pgTable('collections', {
+    id: serial('id').primaryKey(),
+    slug: varchar('slug', { length: 120 }).notNull().unique(),
+    title: varchar('title', { length: 200 }).notNull(),
+    subtitle: varchar('subtitle', { length: 300 }),
+    description: text('description'),
+    coverPath: varchar('cover_path', { length: 500 }),
+    collectionType: varchar('collection_type', { length: 20 }).notNull().default('dynamic'),
+    filterRules: jsonb('filter_rules').notNull().default({}),
+    isActive: boolean('is_active').notNull().default(true),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow(),
+});
+
+export const collectionSongs = pgTable(
+    'collection_songs',
+    {
+        collectionId: integer('collection_id')
+            .notNull()
+            .references(() => collections.id, { onDelete: 'cascade' }),
+        songId: integer('song_id')
+            .notNull()
+            .references(() => songs.id, { onDelete: 'cascade' }),
+        positionOrder: integer('position_order').notNull().default(0),
+        addedAt: timestamp('added_at', { withTimezone: true }).defaultNow(),
+    },
+    (table) => [primaryKey({ columns: [table.collectionId, table.songId] })]
+);

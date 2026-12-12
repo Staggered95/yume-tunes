@@ -3,6 +3,7 @@ import api from '../../api/axios';
 import { useToast } from '../../context/ToastContext';
 import { getMediaUrl } from '../../utils/media';
 import ConfirmDialog from '../../minicomps/ConfirmDialog';
+import CollectionManager from './CollectionManager';
 
 const SiteContentManager = () => {
     const { addToast } = useToast();
@@ -37,6 +38,7 @@ const SiteContentManager = () => {
 
     // --- FETCHERS ---
     useEffect(() => {
+        if (activeView === 'collections') return;
         fetchData();
     }, [activeView]);
 
@@ -204,6 +206,16 @@ const SiteContentManager = () => {
                     >
                         Hero Banners
                     </button>
+                    <button
+                        onClick={() => setActiveView('collections')}
+                        className={`px-6 py-2 rounded-lg text-sm font-bold transition-all duration-300 ease-in-out ${
+                            activeView === 'collections'
+                            ? 'bg-accent-primary text-background-primary shadow-md shadow-accent-primary/20'
+                            : 'text-text-secondary hover:text-text-primary'
+                        }`}
+                    >
+                        Collections
+                    </button>
                 </div>
             </div>
 
@@ -297,6 +309,8 @@ const SiteContentManager = () => {
                     )}
                 </div>
             )}
+
+            {activeView === 'collections' && <CollectionManager />}
 
             {/* --- QUOTE MODAL --- */}
             {isQuoteModalOpen && (

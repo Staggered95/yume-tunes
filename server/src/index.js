@@ -20,6 +20,7 @@ import adminRoutes from './routes/adminRoutes.js';
 import contactRoutes from './routes/contactRoutes.js';
 import ingestRoutes from './routes/ingestRoutes.js';
 import tagRoutes from './routes/tagRoutes.js';
+import collectionRoutes from './routes/collectionRoutes.js';
 import { logger, httpLogger } from './utils/logger.js';
 
 const app = express();
@@ -90,6 +91,7 @@ app.use('/admin', adminRoutes);
 app.use('/contact', contactRoutes);
 app.use('/ingest', ingestRoutes);
 app.use('/tags', tagRoutes);
+app.use('/collections', collectionRoutes);
 
 if (process.env.ENABLE_RECOMMENDATION_CRONS === 'true') {
     startRecommendationCrons();
