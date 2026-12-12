@@ -1,214 +1,268 @@
-import { createContext, useContext, useEffect, useState, useCallback, useMemo } from "react";
+import { createContext, useContext, useEffect, useState, useCallback, useMemo, useRef } from "react";
 import { usePlayback } from "./PlaybackContext";
 import api from "../api/axios";
 import { getMediaUrl } from "../utils/media";
 
 const SongContext = createContext();
 
-export const SongProvider = ({children}) => {
+const shuffleArray = (arr) => {
+    const copy = [...arr];
+    for (let i = copy.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [copy[i], copy[j]] = [copy[j], copy[i]];
+    }
+    return copy;
+};
+
+export const SongProvider = ({ children }) => {
     const [queue, setQueue] = useState([]);
     const [originalQueue, setOriginalQueue] = useState([]);
     const [isShuffle, setIsShuffle] = useState(false);
     const [currentIndex, setCurrentIndex] = useState(-1);
-    const [loading, setLoading] = useState(true);
-    const currentSong = queue[currentIndex] || null;
+    const [loading] = useState(false);
+
+    // Lazy detail cache & state (lyrics, tags, genres, etc.)
+    const detailsCacheRef = useRef(new Map());
+    const [currentSongDetails, setCurrentSongDetails] = useState(null);
+    const [isDetailsLoading, setIsDetailsLoading] = useState(false);
+
+    // Tracks active queue session so stale background appends don't pollute a newer queue
+    const queueSessionRef = useRef(0);
+    const isShuffleRef = useRef(false);
+
+    useEffect(() => {
+        isShuffleRef.current = isShuffle;
+    }, [isShuffle]);
+
+    const rawCurrentSong = queue[currentIndex] || null;
+    const currentSongId = rawCurrentSong?.id ?? null;
+
+    const currentSong = useMemo(() => {
+        if (!rawCurrentSong) return null;
+        const cached = detailsCacheRef.current.get(rawCurrentSong.id);
+        const details = currentSongDetails?.id === rawCurrentSong.id ? currentSongDetails : cached;
+        return details ? { ...rawCurrentSong, ...details } : rawCurrentSong;
+    }, [rawCurrentSong, currentSongDetails]);
 
     const { audioRef, isEnded, playSong, togglePlay } = usePlayback();
 
+    // Fetch full song details (lyrics, tags, etc.) lazily whenever the active track changes
+    useEffect(() => {
+        if (!currentSongId) {
+            setCurrentSongDetails(null);
+            setIsDetailsLoading(false);
+            return;
+        }
+
+        const cached = detailsCacheRef.current.get(currentSongId);
+        if (cached) {
+            setCurrentSongDetails(cached);
+            setIsDetailsLoading(false);
+            return;
+        }
+
+        const controller = new AbortController();
+        setCurrentSongDetails(null);
+        setIsDetailsLoading(true);
+
+        api.get(`/songs/${currentSongId}`, { signal: controller.signal })
+            .then(({ data }) => {
+                if (data?.success && data.data) {
+                    detailsCacheRef.current.set(currentSongId, data.data);
+                    setCurrentSongDetails(data.data);
+                }
+            })
+            .catch((err) => {
+                if (err.name === "CanceledError" || err.code === "ERR_CANCELED") return;
+                console.error("Failed to fetch song details:", err);
+            })
+            .finally(() => {
+                if (!controller.signal.aborted) {
+                    setIsDetailsLoading(false);
+                }
+            });
+
+        return () => controller.abort();
+    }, [currentSongId]);
+
     const logTelemetry = useCallback(async (song, listenedSecs, totalSecs, skipped) => {
-    if (!song || listenedSecs < 5) return; 
+        if (!song || listenedSecs < 5) return;
 
-    try {
-        api.post('/user/telemetry', {
-            songID: song.id,
-            listenedSeconds: Math.floor(listenedSecs),
-            durationSeconds: Math.floor(totalSecs),
-            wasSkipped: skipped
-        });
-    } catch (err) {
-        console.error("Telemetry failed", err);
-    }
-}, []);
-
-    const addToQueue = (song) => {
-    if (queue.length === 0) {
-      playQueue([song], 0);
-      return;
-    }
-
-    setQueue(prevQueue => {
-      const isDuplicate = prevQueue.some(s => s.id === song.id);
-      if (isDuplicate) return prevQueue;
-
-      return [...prevQueue, song];
-    });
-
-    setOriginalQueue(prevQueue => {
-      const isDuplicate = prevQueue.some(s => s.id === song.id);
-      if (isDuplicate) return prevQueue;
-
-      return [...prevQueue, song];
-    });
-  };
-
-    const toggleShuffle = useCallback(() => {
-        setIsShuffle(prev => {
-            const newShuffleState = !prev;
-        
-            if (newShuffleState) {
-                const currentSongObj = queue[currentIndex];
-                const remainingSongs = queue.filter((_, idx) => idx !== currentIndex);
-            
-                // Fisher-Yates Shuffle
-                for (let i = remainingSongs.length - 1; i > 0; i--) {
-                    const j = Math.floor(Math.random() * (i + 1));
-                    [remainingSongs[i], remainingSongs[j]] = [remainingSongs[j], remainingSongs[i]];
-                }
-            
-                setQueue([currentSongObj, ...remainingSongs]);
-                setCurrentIndex(0); 
-            } else {
-                // Restore the original queue
-                const currentSongObj = queue[currentIndex];
-                const originalIndex = originalQueue.findIndex(s => s.id === currentSongObj?.id);
-            
-                if (originalQueue.length > 0) {
-                    setQueue(originalQueue);
-                    setCurrentIndex(originalIndex !== -1 ? originalIndex : 0);
-                }
-            }
-        
-            return newShuffleState;
-        });
-    }, [queue, originalQueue, currentIndex]);
-
-
-    const playShuffledQueue = useCallback((newSongs) => {
-        if (!newSongs || newSongs.length === 0) return;
-
-        setOriginalQueue(newSongs);
-
-        // Perform a fresh Fisher-Yates Shuffle on a copy of the new songs
-        const shuffled = [...newSongs];
-        for (let i = shuffled.length - 1; i > 0; i--) {
-            const j = Math.floor(Math.random() * (i + 1));
-            [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
+        try {
+            api.post('/user/telemetry', {
+                songID: song.id,
+                listenedSeconds: Math.floor(listenedSecs),
+                durationSeconds: Math.floor(totalSecs),
+                wasSkipped: skipped
+            });
+        } catch (err) {
+            console.error("Telemetry failed", err);
         }
-
-        // Mount the new shuffled queue to the state
-        setQueue(shuffled);
-        setCurrentIndex(0);
-        setIsShuffle(true);
-        
-        const songToPlay = shuffled[0];
-        if (songToPlay) {
-            const fullUrl = getMediaUrl(songToPlay.file_path, 'audio');
-            playSong(fullUrl);
-        }
-    }, [playSong]); 
-
+    }, []);
 
     const playQueue = useCallback((newQueue, startingIndex = 0) => {
+        if (!newQueue || newQueue.length === 0) return null;
+
+        queueSessionRef.current += 1;
         setQueue(newQueue);
         setOriginalQueue(newQueue);
         setCurrentIndex(startingIndex);
-        
+        setIsShuffle(false);
+
         const songToPlay = newQueue[startingIndex];
         if (songToPlay) {
-            const fullUrl = getMediaUrl(songToPlay.file_path, 'audio');
-            playSong(fullUrl);
+            playSong(getMediaUrl(songToPlay.file_path, 'audio'));
         }
+
+        return queueSessionRef.current;
     }, [playSong]);
 
-    const playNextInQueue = (song) => {
+    const playShuffledQueue = useCallback((newSongs) => {
+        if (!newSongs || newSongs.length === 0) return null;
+
+        queueSessionRef.current += 1;
+        const shuffled = shuffleArray(newSongs);
+
+        setOriginalQueue(newSongs);
+        setQueue(shuffled);
+        setCurrentIndex(0);
+        setIsShuffle(true);
+
+        const songToPlay = shuffled[0];
+        if (songToPlay) {
+            playSong(getMediaUrl(songToPlay.file_path, 'audio'));
+        }
+
+        return queueSessionRef.current;
+    }, [playSong]);
+
+    // Appends remaining paginated tracks to the active queue without interrupting playback
+    const appendToQueue = useCallback((moreSongs, sessionId) => {
+        if (!moreSongs || moreSongs.length === 0) return;
+        if (sessionId !== undefined && sessionId !== queueSessionRef.current) return;
+
+        setOriginalQueue((prev) => {
+            const existingIds = new Set(prev.map((s) => s.id));
+            const additions = moreSongs.filter((s) => !existingIds.has(s.id));
+            return additions.length > 0 ? [...prev, ...additions] : prev;
+        });
+
+        setQueue((prev) => {
+            const existingIds = new Set(prev.map((s) => s.id));
+            const additions = moreSongs.filter((s) => !existingIds.has(s.id));
+            if (additions.length === 0) return prev;
+            const toAppend = isShuffleRef.current ? shuffleArray(additions) : additions;
+            return [...prev, ...toAppend];
+        });
+    }, []);
+
+    const addToQueue = useCallback((song) => {
         if (queue.length === 0) {
             playQueue([song], 0);
             return;
         }
 
-        let newQueue = [...queue];
-        let newIndex = currentIndex;
+        setQueue((prevQueue) => {
+            if (prevQueue.some((s) => s.id === song.id)) return prevQueue;
+            return [...prevQueue, song];
+        });
 
-        const existingIndex = newQueue.findIndex(s => s.id === song.id);
+        setOriginalQueue((prevQueue) => {
+            if (prevQueue.some((s) => s.id === song.id)) return prevQueue;
+            return [...prevQueue, song];
+        });
+    }, [queue.length, playQueue]);
+
+    const toggleShuffle = useCallback(() => {
+        if (queue.length === 0) return;
+        const newShuffleState = !isShuffle;
+        const activeSong = queue[currentIndex];
+
+        if (newShuffleState) {
+            const remainingSongs = shuffleArray(queue.filter((_, idx) => idx !== currentIndex));
+            setQueue(activeSong ? [activeSong, ...remainingSongs] : remainingSongs);
+            setCurrentIndex(0);
+        } else if (originalQueue.length > 0) {
+            const originalIndex = originalQueue.findIndex((s) => s.id === activeSong?.id);
+            setQueue(originalQueue);
+            setCurrentIndex(originalIndex !== -1 ? originalIndex : 0);
+        }
+
+        setIsShuffle(newShuffleState);
+    }, [isShuffle, queue, originalQueue, currentIndex]);
+
+    const playNextInQueue = useCallback((song) => {
+        if (queue.length === 0) {
+            playQueue([song], 0);
+            return;
+        }
+
+        const newQueue = [...queue];
+        let newIndex = currentIndex;
+        const existingIndex = newQueue.findIndex((s) => s.id === song.id);
 
         if (existingIndex !== -1) {
-            if (existingIndex === currentIndex) return; 
-            
+            if (existingIndex === currentIndex) return;
             newQueue.splice(existingIndex, 1);
-            
             if (existingIndex < currentIndex) {
                 newIndex--;
             }
         }
 
         newQueue.splice(newIndex + 1, 0, song);
-
         setQueue(newQueue);
         if (newIndex !== currentIndex) {
-            setCurrentIndex(newIndex); 
+            setCurrentIndex(newIndex);
         }
-    };
+    }, [queue, currentIndex, playQueue]);
 
+    const reorderQueue = useCallback((startIndex, endIndex) => {
+        if (startIndex === endIndex) return;
 
-    const reorderQueue = (startIndex, endIndex) => {
-    if (startIndex === endIndex) return;
+        setQueue((prevQueue) => {
+            const newQueue = [...prevQueue];
+            const [draggedItem] = newQueue.splice(startIndex, 1);
+            newQueue.splice(endIndex, 0, draggedItem);
+            return newQueue;
+        });
 
-    setQueue(prevQueue => {
-        const newQueue = [...prevQueue];
-        const [draggedItem] = newQueue.splice(startIndex, 1);
-        newQueue.splice(endIndex, 0, draggedItem);
-        return newQueue;
-    });
-
-    setCurrentIndex(prevIndex => {
-        let newIndex = prevIndex;
-        if (startIndex === prevIndex) {
-            newIndex = endIndex; 
-        } else if (startIndex < prevIndex && endIndex >= prevIndex) {
-            newIndex--; 
-        } else if (startIndex > prevIndex && endIndex <= prevIndex) {
-            newIndex++; 
-        }
-        return newIndex;
-    });
-  };
-    
+        setCurrentIndex((prevIndex) => {
+            if (startIndex === prevIndex) return endIndex;
+            if (startIndex < prevIndex && endIndex >= prevIndex) return prevIndex - 1;
+            if (startIndex > prevIndex && endIndex <= prevIndex) return prevIndex + 1;
+            return prevIndex;
+        });
+    }, []);
 
     const nextSong = useCallback((isManualSkip = true) => {
         if (queue.length === 0) return;
         const audioNode = audioRef.current;
         if (isManualSkip && currentSong && audioNode) {
-            logTelemetry(currentSong, audioNode.currentTime, audioNode.duration, true); 
+            logTelemetry(currentSong, audioNode.currentTime, audioNode.duration, true);
         }
 
-        setCurrentIndex((prevIndex) => {
-            const nextIdx = (prevIndex + 1) % queue.length; 
-            const nextSongObj = queue[nextIdx];
-            
-            const fullUrl = getMediaUrl(nextSongObj.file_path, 'audio');
-            playSong(fullUrl);
-            
-            return nextIdx;
-        });
-    }, [queue, currentSong, logTelemetry, playSong]);
+        const nextIdx = (currentIndex + 1) % queue.length;
+        const nextSongObj = queue[nextIdx];
+        setCurrentIndex(nextIdx);
+        if (nextSongObj) {
+            playSong(getMediaUrl(nextSongObj.file_path, 'audio'));
+        }
+    }, [queue, currentIndex, currentSong, audioRef, logTelemetry, playSong]);
 
     const prevSong = useCallback((isManualSkip = true) => {
         if (queue.length === 0) return;
         const audioNode = audioRef.current;
         if (isManualSkip && currentSong && audioNode) {
-            logTelemetry(currentSong, audioNode.currentTime, audioNode.duration, true); 
+            logTelemetry(currentSong, audioNode.currentTime, audioNode.duration, true);
         }
-        
-        setCurrentIndex((prevIndex) => {
-            const prevIdx = (prevIndex - 1 + queue.length) % queue.length; 
-            const prevSongObj = queue[prevIdx];
-            
-            const fullUrl = getMediaUrl(prevSongObj.file_path);
-            playSong(fullUrl);
-            
-            return prevIdx;
-        });
-    }, [queue, currentSong, logTelemetry, playSong]);
+
+        const prevIdx = (currentIndex - 1 + queue.length) % queue.length;
+        const prevSongObj = queue[prevIdx];
+        setCurrentIndex(prevIdx);
+        if (prevSongObj) {
+            playSong(getMediaUrl(prevSongObj.file_path, 'audio'));
+        }
+    }, [queue, currentIndex, currentSong, audioRef, logTelemetry, playSong]);
 
     useEffect(() => {
         const audioNode = audioRef.current;
@@ -218,61 +272,66 @@ export const SongProvider = ({children}) => {
         }
     }, [isEnded]);
 
+    useEffect(() => {
+        if ('mediaSession' in navigator && currentSong) {
+            navigator.mediaSession.metadata = new MediaMetadata({
+                title: currentSong.title,
+                artist: currentSong.artist,
+                album: currentSong.anime || 'YumeTunes',
+                artwork: [
+                    { src: getMediaUrl(currentSong.cover_path), sizes: '512x512', type: 'image/jpeg' }
+                ]
+            });
+
+            navigator.mediaSession.setActionHandler('play', () => togglePlay());
+            navigator.mediaSession.setActionHandler('pause', () => togglePlay());
+            navigator.mediaSession.setActionHandler('previoustrack', () => prevSong());
+            navigator.mediaSession.setActionHandler('nexttrack', () => nextSong());
+        }
+
+        return () => {
+            if ('mediaSession' in navigator) {
+                navigator.mediaSession.setActionHandler('play', null);
+                navigator.mediaSession.setActionHandler('pause', null);
+                navigator.mediaSession.setActionHandler('previoustrack', null);
+                navigator.mediaSession.setActionHandler('nexttrack', null);
+            }
+        };
+    }, [currentSong, togglePlay, prevSong, nextSong]);
+
     const values = useMemo(() => ({
-        queue, 
+        queue,
         currentIndex,
         currentSong,
+        isDetailsLoading,
         isShuffle,
-        loading,  
+        loading,
         playQueue,
-        nextSong, 
+        playShuffledQueue,
+        appendToQueue,
+        nextSong,
         prevSong,
         toggleShuffle,
         addToQueue,
         reorderQueue,
         playNextInQueue,
-        playShuffledQueue
-    }), [queue, currentIndex, currentSong, playQueue, nextSong, prevSong]);
-
-  useEffect(() => {
-    if ('mediaSession' in navigator && currentSong) {
-      
-      navigator.mediaSession.metadata = new MediaMetadata({
-        title: currentSong.title,
-        artist: currentSong.artist,
-        album: currentSong.anime || 'YumeTunes',
-        artwork: [
-          { src: getMediaUrl(currentSong.cover_path), sizes: '512x512', type: 'image/jpeg' }
-        ]
-      });
-
-      navigator.mediaSession.setActionHandler('play', () => {
-        togglePlay(); 
-      });
-      
-      navigator.mediaSession.setActionHandler('pause', () => {
-        togglePlay(); 
-      });
-      
-      navigator.mediaSession.setActionHandler('previoustrack', () => {
-        prevSong(); 
-      });
-      
-      navigator.mediaSession.setActionHandler('nexttrack', () => {
-        nextSong(); 
-      });
-      
-    }
-
-    return () => {
-      if ('mediaSession' in navigator) {
-        navigator.mediaSession.setActionHandler('play', null);
-        navigator.mediaSession.setActionHandler('pause', null);
-        navigator.mediaSession.setActionHandler('previoustrack', null);
-        navigator.mediaSession.setActionHandler('nexttrack', null);
-      }
-    };
-  }, [currentSong]);
+    }), [
+        queue,
+        currentIndex,
+        currentSong,
+        isDetailsLoading,
+        isShuffle,
+        loading,
+        playQueue,
+        playShuffledQueue,
+        appendToQueue,
+        nextSong,
+        prevSong,
+        toggleShuffle,
+        addToQueue,
+        reorderQueue,
+        playNextInQueue,
+    ]);
 
     return (
         <SongContext.Provider value={values}>
@@ -287,4 +346,4 @@ export const useSongs = () => {
         throw new Error("useSongs must be within a SongProvider");
     }
     return context;
-}
+};
