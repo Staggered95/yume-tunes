@@ -6,6 +6,8 @@ import { sendEmail } from '../utils/sendEmail.js';
 import { logger } from '../utils/logger.js';
 
 async function notifyAdmin(subject, html) {
+    if (process.env.NODE_ENV !== 'production') return;
+
     const recipient = process.env.ADMIN_EMAIL || process.env.EMAIL_USER;
     if (!recipient) return;
 
@@ -21,6 +23,8 @@ async function notifyAdmin(subject, html) {
 }
 
 export function startRecommendationCrons() {
+    const isProd = process.env.NODE_ENV === 'production';
+
     // Every 4 hours: refresh personalized "For You" pools
     cron.schedule('0 */4 * * *', async () => {
         const start = Date.now();
@@ -43,6 +47,11 @@ export function startRecommendationCrons() {
             );
         }
     }, { timezone: 'Asia/Kolkata' });
+
+    if (!isProd) {
+        logger.info({ env: process.env.NODE_ENV }, 'Skipping AI crons (tagging & lyrics) outside production');
+        return;
+    }
 
     // Daily at 5:00 AM: tag newly added songs, then rebuild similarities if any were tagged
     cron.schedule('0 5 * * *', async () => {

@@ -3,6 +3,8 @@ import 'dotenv/config';
 import cookieParser from 'cookie-parser';
 import cors from 'cors';
 import helmet from 'helmet';
+import path from 'path';
+import { fileURLToPath } from 'url';
 import { startRecommendationCrons } from './services/recommendationCron.js';
 import { apiLimiter, authLimiter, contactLimiter } from './middleware/rateLimiters.js';
 import songRoutes from './routes/songRoutes.js';
@@ -56,6 +58,14 @@ app.use(express.json({ limit: '1mb' }));
 app.use(express.urlencoded({ extended: true, limit: '1mb' }));
 app.use(cookieParser());
 app.use(httpLogger);
+
+if (process.env.NODE_ENV !== 'production') {
+    const __dirpath = path.dirname(fileURLToPath(import.meta.url));
+    app.use('/images/covers', express.static(path.join(__dirpath, '../../public/images/covers')));
+    app.use('/images/users', express.static(path.join(__dirpath, '../../public/images/users')));
+    app.use('/images/banners', express.static(path.join(__dirpath, '../../public/images/banners')));
+    app.use('/audio', express.static(path.join(__dirpath, '../../public/audio')));
+}
 
 // Rate Limiters
 app.use(apiLimiter);
