@@ -21,7 +21,7 @@ const PlaylistPage = () => {
         const fetchPlaylistDetails = async () => {
             setIsLoading(true);
             try {
-                const { data } = await api.get(`/playlists/${id}`);
+                const { data } = await api.get(`/playlists/${id}`, { params: { slim: true } });
 
                 if (data.success) {
                     setPlaylistMeta(data.data.playlist);

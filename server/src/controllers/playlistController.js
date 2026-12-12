@@ -6,9 +6,8 @@ import {
     songs,
     artists,
     animes,
-    songLyrics,
 } from '../models/schema.js';
-import { songSelectFields } from '../utils/songSelect.js';
+import { isSlimRequest, getSongQueryConfig } from '../utils/songSelect.js';
 import { logger } from '../utils/logger.js';
 
 const playlistSelect = {
@@ -99,21 +98,25 @@ const getPlaylistById = async (req, res) => {
 
         playlistMeta.auto_covers = playlistMeta.auto_covers || [];
 
-        const songRows = await db
-            .select({
-                ...songSelectFields,
-                artist_id: songs.artistId,
-                anime_id: songs.animeId,
-                position_order: playlistSongs.positionOrder,
-                added_at: playlistSongs.addedAt,
-            })
-            .from(songs)
-            .innerJoin(playlistSongs, eq(songs.id, playlistSongs.songId))
-            .leftJoin(artists, eq(songs.artistId, artists.id))
-            .leftJoin(animes, eq(songs.animeId, animes.id))
-            .leftJoin(songLyrics, eq(songs.id, songLyrics.songId))
-            .where(eq(playlistSongs.playlistId, playlistId))
-            .orderBy(asc(playlistSongs.addedAt));
+        const slim = isSlimRequest(req);
+        const { selectFields, withLyricsJoin } = getSongQueryConfig(slim);
+
+        const songRows = await withLyricsJoin(
+    db
+        .select({
+            ...selectFields,
+            artist_id: songs.artistId,
+            anime_id: songs.animeId,
+            position_order: playlistSongs.positionOrder,
+            added_at: playlistSongs.addedAt,
+        })
+        .from(songs)
+        .innerJoin(playlistSongs, eq(songs.id, playlistSongs.songId))
+        .leftJoin(artists, eq(songs.artistId, artists.id))
+        .leftJoin(animes, eq(songs.animeId, animes.id))
+)
+    .where(eq(playlistSongs.playlistId, playlistId))
+    .orderBy(asc(playlistSongs.addedAt));
 
         res.status(200).json({
             success: true,

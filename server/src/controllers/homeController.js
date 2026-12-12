@@ -5,26 +5,29 @@ import {
     songs,
     artists,
     animes,
-    songLyrics,
     listeningHistory,
     quotes,
     heroBanners,
 } from '../models/schema.js';
-import { songSelectFields, songGroupByFields } from '../utils/songSelect.js';
+import { isSlimRequest, getSongQueryConfig } from '../utils/songSelect.js';
 import { logger } from '../utils/logger.js';
 import { getPopularTags } from '../services/tagService.js';
 
 const getPublicHomeData = async (req, res) => {
+    const slim = isSlimRequest(req);
+    const { selectFields, groupByFields, withLyricsJoin } = getSongQueryConfig(slim);
+
     try {
-        const trendingQuery = db
-            .select({
-                ...songSelectFields,
-                recent_plays: count(listeningHistory.id),
-            })
-            .from(songs)
-            .leftJoin(artists, eq(songs.artistId, artists.id))
-            .leftJoin(animes, eq(songs.animeId, animes.id))
-            .leftJoin(songLyrics, eq(songs.id, songLyrics.songId))
+        const trendingQuery = withLyricsJoin(
+            db
+                .select({
+                    ...selectFields,
+                    recent_plays: count(listeningHistory.id),
+                })
+                .from(songs)
+                .leftJoin(artists, eq(songs.artistId, artists.id))
+                .leftJoin(animes, eq(songs.animeId, animes.id))
+        )
             .leftJoin(
                 listeningHistory,
                 and(
@@ -32,16 +35,17 @@ const getPublicHomeData = async (req, res) => {
                     sql`${listeningHistory.createdAt} >= NOW() - INTERVAL '30 days'`
                 )
             )
-            .groupBy(...songGroupByFields)
+            .groupBy(...groupByFields)
             .orderBy(desc(count(listeningHistory.id)), desc(songs.id))
             .limit(21);
 
-        const seasonQuery = db
-            .select(songSelectFields)
-            .from(songs)
-            .leftJoin(artists, eq(songs.artistId, artists.id))
-            .leftJoin(animes, eq(songs.animeId, animes.id))
-            .leftJoin(songLyrics, eq(songs.id, songLyrics.songId))
+        const seasonQuery = withLyricsJoin(
+            db
+                .select(selectFields)
+                .from(songs)
+                .leftJoin(artists, eq(songs.artistId, artists.id))
+                .leftJoin(animes, eq(songs.animeId, animes.id))
+        )
             .where(
                 or(
                     inArray(songs.themeType, ['OP', 'ED']),
@@ -85,12 +89,13 @@ const getPublicHomeData = async (req, res) => {
             .where(eq(heroBanners.isActive, true))
             .orderBy(asc(heroBanners.displayOrder));
 
-        const latestQuery = db
-            .select(songSelectFields)
-            .from(songs)
-            .leftJoin(artists, eq(songs.artistId, artists.id))
-            .leftJoin(animes, eq(songs.animeId, animes.id))
-            .leftJoin(songLyrics, eq(songs.id, songLyrics.songId))
+        const latestQuery = withLyricsJoin(
+            db
+                .select(selectFields)
+                .from(songs)
+                .leftJoin(artists, eq(songs.artistId, artists.id))
+                .leftJoin(animes, eq(songs.animeId, animes.id))
+        )
             .orderBy(desc(songs.id))
             .limit(10);
 

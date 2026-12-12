@@ -1,7 +1,7 @@
-import { eq, and, desc } from 'drizzle-orm';
+import { eq, and, desc, sql } from 'drizzle-orm';
 import { db } from '../../config/db.js';
-import { likedSongs, songs, animes, artists, songLyrics } from '../../models/schema.js';
-import { songSelectFields } from '../../utils/songSelect.js';
+import { likedSongs, songs, animes, artists } from '../../models/schema.js';
+import { isSlimRequest, getSongQueryConfig } from '../../utils/songSelect.js';
 import { logger } from '../../utils/logger.js';
 
 export const toggleLikeSong = async (req, res) => {
@@ -32,33 +32,44 @@ export const toggleLikeSong = async (req, res) => {
 
 export const getLikedSongs = async (req, res) => {
     const userId = req.user.id;
-    const page = parseInt(req.query.page, 10) || 1;
-    const limit = parseInt(req.query.limit, 10) || 20;
+    const slim = isSlimRequest(req);
+    const maxLimit = slim ? 500 : 100;
+    const page = Math.max(1, parseInt(req.query.page, 10) || 1);
+    const rawLimit = parseInt(req.query.limit, 10) || 20;
+    const limit = Math.min(Math.max(1, rawLimit), maxLimit);
     const offset = (page - 1) * limit;
+    const { selectFields, withLyricsJoin } = getSongQueryConfig(slim);
 
     try {
-        const rows = await db
-            .select({
-                ...songSelectFields,
-                liked_at: likedSongs.likedAt,
-            })
-            .from(likedSongs)
-            .innerJoin(songs, eq(likedSongs.songId, songs.id))
-            .leftJoin(animes, eq(songs.animeId, animes.id))
-            .leftJoin(artists, eq(songs.artistId, artists.id))
-            .leftJoin(songLyrics, eq(songs.id, songLyrics.songId))
+        const rawRows = await withLyricsJoin(
+            db
+                .select({
+                    ...selectFields,
+                    liked_at: likedSongs.likedAt,
+                    _total_count: sql`COUNT(*) OVER()::int`,
+                })
+                .from(likedSongs)
+                .innerJoin(songs, eq(likedSongs.songId, songs.id))
+                .leftJoin(animes, eq(songs.animeId, animes.id))
+                .leftJoin(artists, eq(songs.artistId, artists.id))
+        )
             .where(eq(likedSongs.userId, userId))
             .orderBy(desc(likedSongs.likedAt))
             .limit(limit)
             .offset(offset);
 
+        const total = rawRows.length > 0 ? Number(rawRows[0]._total_count) : (page === 1 ? 0 : null);
+        const data = rawRows.map(({ _total_count, ...song }) => song);
+        const hasMore = total !== null ? offset + data.length < total : data.length === limit;
+
         res.status(200).json({
             success: true,
-            data: rows,
+            data,
             pagination: {
                 currentPage: page,
                 limit,
-                hasMore: rows.length === limit,
+                ...(total !== null ? { total } : {}),
+                hasMore,
             },
         });
     } catch (err) {

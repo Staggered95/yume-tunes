@@ -62,7 +62,9 @@ export default function SearchAutocomplete({autoFocus}) {
 
     const fetchResults = async (searchTerm) => {
         try {
-            const { data } = await api.get(`/songs/search?q=${searchTerm}`);
+            const { data } = await api.get('/songs/search', {
+                params: { q: searchTerm, slim: true },
+            });
             setResults(data.data);
             setShowDropdown(true);
         } catch (err) {

@@ -1,4 +1,4 @@
-import { sql } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { songs, animes, artists, songLyrics } from '../models/schema.js';
 
 export const songSelectFields = {
@@ -49,3 +49,38 @@ export const songGroupByFields = [
     songLyrics.en,
     songLyrics.status,
 ];
+
+
+export const songSlimSelectFields = {
+    id: songs.id,
+    title: songs.title,
+    title_native: songs.titleNative,
+    song_type: songs.songType,
+    theme_type: songs.themeType,
+    theme_sequence: songs.themeSequence,
+    file_path: songs.filePath,
+    cover_path: songs.coverPath,
+    duration_seconds: songs.durationSeconds,
+    season: songs.season,
+    anime: animes.title,
+    anime_english: animes.titleEnglish,
+    artist: sql`COALESCE(${artists.name}, 'Unknown Artist')`,
+    artists: songSelectFields.artists,
+};
+
+export const songSlimGroupByFields = [
+    songs.id,
+    animes.title,
+    animes.titleEnglish,
+    artists.name,
+];
+
+export const isSlimRequest = (req) =>
+    req.query?.slim === 'true' || req.query?.slim === '1';
+
+export const getSongQueryConfig = (slim) => ({
+    selectFields: slim ? songSlimSelectFields : songSelectFields,
+    groupByFields: slim ? songSlimGroupByFields : songGroupByFields,
+    withLyricsJoin: (query) =>
+        slim ? query : query.leftJoin(songLyrics, eq(songs.id, songLyrics.songId)),
+});

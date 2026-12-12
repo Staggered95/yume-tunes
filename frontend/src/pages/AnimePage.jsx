@@ -38,8 +38,7 @@ const AnimePage = () => {
             try {
                 const url = `/songs/anime/${encodeURIComponent(title)}`;
                 const { data } = await api.get('/songs/anime', {
-                    params: { title },
-                    limit: 100
+                    params: { title, limit: 500, slim: true },
                 });
                 const validSongs = Array.isArray(data.data || data) ? (data.data || data) : [];
 

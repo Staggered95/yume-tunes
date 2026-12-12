@@ -1,4 +1,4 @@
-import { eq, and, or, asc, ilike, max, sql } from 'drizzle-orm';
+import { eq, and, or, asc, ilike, max, exists, sql } from 'drizzle-orm';
 import { db } from '../config/db.js';
 import {
     songs,
@@ -6,13 +6,14 @@ import {
     artists,
     songGenres,
     genres,
-    songLyrics,
 } from '../models/schema.js';
-import { songSelectFields, songGroupByFields } from '../utils/songSelect.js';
+import { isSlimRequest, getSongQueryConfig } from '../utils/songSelect.js';
 import { logger } from '../utils/logger.js';
 
 const getGlobalSearch = async (req, res) => {
     const { q, genre, type } = req.query;
+    const slim = isSlimRequest(req);
+    const { selectFields, groupByFields, withLyricsJoin } = getSongQueryConfig(slim);
 
     if (!q) {
         return res.status(200).json({
@@ -29,7 +30,17 @@ const getGlobalSearch = async (req, res) => {
             ilike(songs.titleNative, searchPattern)
         ),
     ];
-    if (genre) songConditions.push(eq(genres.name, genre));
+    if (genre) {
+        songConditions.push(
+            exists(
+                db
+                    .select({ one: sql`1` })
+                    .from(songGenres)
+                    .innerJoin(genres, eq(songGenres.genreId, genres.id))
+                    .where(and(eq(songGenres.songId, songs.id), eq(genres.name, genre)))
+            )
+        );
+    }
     if (type) {
         songConditions.push(
             or(eq(songs.songType, type), eq(songs.themeType, type))
@@ -37,21 +48,31 @@ const getGlobalSearch = async (req, res) => {
     }
 
     try {
-        const songsQuery = db
-            .select({
-                ...songSelectFields,
-                genres: sql`COALESCE(json_agg(DISTINCT ${genres.name}) FILTER (WHERE ${genres.name} IS NOT NULL), '[]'::json)`,
-            })
-            .from(songs)
-            .leftJoin(animes, eq(songs.animeId, animes.id))
-            .leftJoin(artists, eq(songs.artistId, artists.id))
-            .leftJoin(songLyrics, eq(songs.id, songLyrics.songId))
-            .leftJoin(songGenres, eq(songs.id, songGenres.songId))
-            .leftJoin(genres, eq(songGenres.genreId, genres.id))
-            .where(and(...songConditions))
-            .groupBy(...songGroupByFields)
-            .orderBy(asc(songs.id))
-            .limit(20);
+        const songsQuery = slim
+            ? db
+                  .select(selectFields)
+                  .from(songs)
+                  .leftJoin(animes, eq(songs.animeId, animes.id))
+                  .leftJoin(artists, eq(songs.artistId, artists.id))
+                  .where(and(...songConditions))
+                  .orderBy(asc(songs.id))
+                  .limit(20)
+            : withLyricsJoin(
+                  db
+                      .select({
+                          ...selectFields,
+                          genres: sql`COALESCE(json_agg(DISTINCT ${genres.name}) FILTER (WHERE ${genres.name} IS NOT NULL), '[]'::json)`,
+                      })
+                      .from(songs)
+                      .leftJoin(animes, eq(songs.animeId, animes.id))
+                      .leftJoin(artists, eq(songs.artistId, artists.id))
+              )
+                  .leftJoin(songGenres, eq(songs.id, songGenres.songId))
+                  .leftJoin(genres, eq(songGenres.genreId, genres.id))
+                  .where(and(...songConditions))
+                  .groupBy(...groupByFields)
+                  .orderBy(asc(songs.id))
+                  .limit(20);
 
         const artistsQuery = db
             .select({

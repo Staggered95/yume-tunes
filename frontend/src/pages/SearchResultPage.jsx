@@ -33,7 +33,7 @@ const SearchResultPage = () => {
             setIsLoading(true);
             try {
                 const { data } = await api.get(`/search`, {
-                    params: { q: query, genre: activeGenre, type: activeType }
+                    params: { q: query, genre: activeGenre, type: activeType, slim: true }
                 });
                 
                 if (data.success) {
