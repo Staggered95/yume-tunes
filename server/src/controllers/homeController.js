@@ -12,6 +12,7 @@ import {
 } from '../models/schema.js';
 import { songSelectFields, songGroupByFields } from '../utils/songSelect.js';
 import { logger } from '../utils/logger.js';
+import { getPopularTags } from '../services/tagService.js';
 
 const getPublicHomeData = async (req, res) => {
     try {
@@ -93,12 +94,13 @@ const getPublicHomeData = async (req, res) => {
             .orderBy(desc(songs.id))
             .limit(10);
 
-        const [trending, thisSeason, quoteRows, banners, latest] = await Promise.all([
+        const [trending, thisSeason, quoteRows, banners, latest, popularTags] = await Promise.all([
             trendingQuery,
             seasonQuery,
             quotesQuery,
             bannersQuery,
             latestQuery,
+            getPopularTags(15),
         ]);
 
         res.status(200).json({
@@ -109,6 +111,7 @@ const getPublicHomeData = async (req, res) => {
                 quotes: quoteRows,
                 banners,
                 latest,
+                tags: popularTags,
             },
         });
     } catch (err) {

@@ -26,7 +26,7 @@ const createResponse = (rows, page, limit) => ({
     },
 });
 
-const fetchSongs = ({ where, limit, offset }) => {
+const fetchSongs = ({ where, orderBy, limit, offset }) => {
     const baseQuery = db
         .select({
             id: songs.id,
@@ -86,7 +86,7 @@ const fetchSongs = ({ where, limit, offset }) => {
             songLyrics.en,
             songLyrics.status
         )
-        .orderBy(asc(songs.id))
+        .orderBy(...(orderBy || [asc(songs.id)]))
         .limit(limit)
         .offset(offset);
 };
@@ -166,7 +166,7 @@ const getSongsByGenre = async (req, res) => {
 };
 
 const getSearchResults = async (req, res) => {
-    const { q, genre, type } = req.query;
+    const { q, genre, tag, type } = req.query;
     const { page, limit, offset } = getPagination(req);
 
     const conditions = [];
@@ -196,16 +196,41 @@ const getSearchResults = async (req, res) => {
 
     if (genre) conditions.push(eq(genres.name, genre));
     if (type) conditions.push(eq(songs.songType, type));
+    if (tag) {
+        conditions.push(
+            sql`EXISTS (
+                SELECT 1 FROM song_tags st
+                JOIN tags t ON t.id = st.tag_id
+                WHERE st.song_id = ${songs.id}
+                  AND t.name ILIKE ${tag}
+            )`
+        );
+    }
+
+    const orderBy = tag
+        ? [
+              sql`(
+                  SELECT st.weight
+                  FROM song_tags st
+                  JOIN tags t ON t.id = st.tag_id
+                  WHERE st.song_id = ${songs.id}
+                    AND t.name ILIKE ${tag}
+                  LIMIT 1
+              ) DESC NULLS LAST`,
+              asc(songs.id),
+          ]
+        : [asc(songs.id)];
 
     try {
         const rows = await fetchSongs({
             where: conditions.length > 0 ? and(...conditions) : undefined,
+            orderBy,
             limit,
             offset,
         });
         res.status(200).json(createResponse(rows, page, limit));
     } catch (err) {
-        logger.error({ err, q, genre, type, page, limit }, 'Song search error');
+        logger.error({ err, q, genre, tag, type, page, limit }, 'Song search error');
         res.status(500).json({ success: false, error: err.message });
     }
 };

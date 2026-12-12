@@ -19,6 +19,9 @@ function HomePage() {
   const [isPublicLoading, setIsPublicLoading] = useState(true);
   const [isPrivateLoading, setIsPrivateLoading] = useState(true);
 
+  const [publicTags, setPublicTags] = useState([]);
+  const [userTags, setUserTags] = useState([]);
+
   const { isLoggedIn } = useAuth(); 
   const { userProfile } = useUser();
 
@@ -34,6 +37,7 @@ function HomePage() {
           setLatestRelease(data.data.latest || []);
           setQuotes(data.data.quotes || []);
           setBanners(data.data.banners || []);
+          setPublicTags(data.data.tags || []);
         }
       } catch (err) {
         console.error("Failed to fetch public home data:", err);
@@ -50,6 +54,7 @@ function HomePage() {
       if (!isLoggedIn) {
         setContinueListening([]); 
         setRecommendedSongs([]);
+        setUserTags([]);
         setIsPrivateLoading(false);
         return;
       }
@@ -60,6 +65,7 @@ function HomePage() {
         if (data.success) {
           setContinueListening(data.data.continueListening || []);
           setRecommendedSongs(data.data.recommended || []);
+          setUserTags(data.data.tags || []);
         }
       } catch (err) {
         console.error("Failed to fetch private home data:", err);
@@ -70,12 +76,15 @@ function HomePage() {
     fetchPrivateData();
   }, [isLoggedIn]);
 
+  const displayTags = isLoggedIn ? (userTags.length > 0 ? userTags : publicTags) : publicTags;
+  const isTagsLoading = isLoggedIn ? isPrivateLoading : isPublicLoading;
+
   return (
     <div className="flex flex-col gap-8 pb-32 animate-fade-in">
       <HeroCarousel dbBanners={banners} />
       
       <div className='flex flex-col mx-8 gap-12'>
-        <TagChips />
+        <TagChips tags={displayTags} isLoading={isTagsLoading} />
         <GreetingHeader isLoggedIn={isLoggedIn} dbQuotes={quotes} />
 
         <div className="space-y-12">

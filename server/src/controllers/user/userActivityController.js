@@ -4,6 +4,7 @@ import { listeningHistory, songs, artists, animes, songLyrics } from '../../mode
 import { getForYouRecommendations } from '../../services/recommendationService.js';
 import { songSelectFields, songGroupByFields } from '../../utils/songSelect.js';
 import { logger } from '../../utils/logger.js';
+import { getUserTopTags } from '../../services/tagService.js';
 
 export const getUserHomeData = async (req, res) => {
     const userId = req.user.id;
@@ -24,9 +25,10 @@ export const getUserHomeData = async (req, res) => {
             .orderBy(desc(max(listeningHistory.createdAt)))
             .limit(10);
 
-        const [continueListening, recommended] = await Promise.all([
+        const [continueListening, recommended, userTags] = await Promise.all([
             continueQuery,
             getForYouRecommendations(userId, 10),
+            getUserTopTags(userId, 15),
         ]);
 
         res.status(200).json({
@@ -34,6 +36,7 @@ export const getUserHomeData = async (req, res) => {
             data: {
                 continueListening,
                 recommended,
+                tags: userTags,
             },
         });
     } catch (err) {

@@ -1,5 +1,5 @@
 import './App.css';
-import { Route, Routes, Outlet } from 'react-router-dom';
+import { Route, Routes, Outlet, Navigate } from 'react-router-dom';
 import { useState } from 'react';
 
 import Navbar from './components/Navbar';
@@ -8,6 +8,8 @@ import HomePage from './pages/HomePage';
 import SearchResultPage from './pages/SearchResultPage';
 import GenreListPage from './pages/GenreListPage';
 import GenrePage from './pages/GenrePage';
+import TagListPage from './pages/TagListPage';
+import TagPage from './pages/TagPage';
 import AnimeListPage from './pages/AnimeListPage';
 import AnimePage from './pages/AnimePage';
 import ArtistListPage from './pages/ArtistListPage';
@@ -97,11 +99,13 @@ const App = () => {
           <Route path="/home" element={<HomePage />} />
           <Route path="/search" element={<SearchResultPage />} />
           <Route path="/artists" element={<ArtistListPage />} />
-          <Route path="/genres" element={<GenreListPage />} />
           <Route path="/artist/:artistName" element={<ArtistPage />} />
-          <Route path="/genre/:genreName" element={<GenrePage />} />
           <Route path="/animes" element={<AnimeListPage />} />
           <Route path="/anime/:title" element={<AnimePage />} />
+          <Route path="/tags" element={<TagListPage />} />
+          <Route path="/tag/:tagName" element={<TagPage />} />
+          <Route path="/genres" element={<Navigate to="/tags" replace />} />
+          <Route path="/genre/:tagName" element={<TagPage />} />
 
           <Route path="/dmca" element={<DmcaPage />} />
           <Route path="/terms" element={<TermsPage />} />
