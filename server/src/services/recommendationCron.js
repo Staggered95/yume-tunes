@@ -44,8 +44,8 @@ export function startRecommendationCrons() {
         }
     }, { timezone: 'Asia/Kolkata' });
 
-    // Daily at 3:00 AM: tag newly added songs, then rebuild similarities if any were tagged
-    cron.schedule('0 3 * * *', async () => {
+    // Daily at 5:00 AM: tag newly added songs, then rebuild similarities if any were tagged
+    cron.schedule('0 5 * * *', async () => {
         const start = Date.now();
         try {
             const tagged = await backfillUntaggedSongs();
@@ -92,8 +92,8 @@ export function startRecommendationCrons() {
         }
     }, { timezone: 'Asia/Kolkata' });
 
-    // Daily at 2:00 AM: retry missing LRCLIB entries + translate fetched Japanese lyrics
-    cron.schedule('0 2 * * *', async () => {
+    // Daily at 1:00 AM: retry missing LRCLIB entries + translate fetched Japanese lyrics
+    cron.schedule('0 1 * * *', async () => {
         const start = Date.now();
         try {
             const stats = await runLyricsPipeline();

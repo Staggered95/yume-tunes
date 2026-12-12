@@ -12,7 +12,7 @@ setup_venv() {
         python3 -m venv "$VENV_DIR"
     fi
     echo "Installing/updating yt-dlp..."
-    "$VENV_DIR/bin/pip" install --upgrade pip yt-dlp
+    $VENV_DIR/bin/pip" install --upgrade pip "yt-dlp[default]
     echo "Done. Run ./scripts/ingest.sh --check to verify your environment."
     exit 0
 }

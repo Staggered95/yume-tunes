@@ -436,11 +436,13 @@ function parseLoudnormStats(stderr) {
 
 export async function downloadAndNormalize(ytdlpBin, videoUrl, workDir) {
     const rawTemplate = path.join(workDir, 'raw.%(ext)s');
+    const common = ['--remote-components', 'ejs:github', '--no-playlist', '--no-warnings', '--retries', '3'];
+
     const attempts = [
-        ['-f', 'bestaudio/best', '--no-playlist', '--no-warnings', '--retries', '3', '--fragment-retries', '3', '-o', rawTemplate, videoUrl],
-        ['-f', 'bestaudio/best', '--no-playlist', '--no-warnings', '--force-ipv4', '--extractor-args', 'youtube:player_client=android_vr,tv', '--retries', '3', '-o', rawTemplate, videoUrl],
-        ['-f', 'bestaudio/best', '--no-playlist', '--no-warnings', '--rm-cache-dir', '--extractor-args', 'youtube:player_client=web_safari,mweb', '--retries', '3', '-o', rawTemplate, videoUrl],
-        ['--no-playlist', '--no-warnings', '--force-ipv4', '--retries', '3', '-o', rawTemplate, videoUrl],
+        ['-f', 'bestaudio/best', ...common, '--fragment-retries', '3', '-o', rawTemplate, videoUrl],
+        ['-f', 'bestaudio/best', ...common, '--force-ipv4', '--extractor-args', 'youtube:player_client=android_vr,tv', '-o', rawTemplate, videoUrl],
+        ['-f', 'bestaudio/best', ...common, '--rm-cache-dir', '--extractor-args', 'youtube:player_client=web_safari,mweb', '-o', rawTemplate, videoUrl],
+        [...common, '--force-ipv4', '-o', rawTemplate, videoUrl],
     ];
 
     let lastErr = null;
