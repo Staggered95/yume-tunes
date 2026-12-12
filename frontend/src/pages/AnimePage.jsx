@@ -37,7 +37,10 @@ const AnimePage = () => {
             setCoverFailed(false);
             try {
                 const url = `/songs/anime/${encodeURIComponent(title)}`;
-                const { data } = await api.get(url);
+                const { data } = await api.get('/songs/anime', {
+                    params: { title },
+                    limit: 100
+                });
                 const validSongs = Array.isArray(data.data || data) ? (data.data || data) : [];
 
                 const sortedSongs = [...validSongs].sort((a, b) => {

@@ -104,7 +104,10 @@ const getAllSongs = async (req, res) => {
 };
 
 const getSongsByAnime = async (req, res) => {
-    const animeTitle = req.params.title;
+    const animeTitle = req.query.title || req.params.title;
+    if (!animeTitle) {
+        return res.status(400).json({ success: false, error: 'Missing anime title' });
+    }
     const { page, limit, offset } = getPagination(req);
 
     try {
@@ -124,7 +127,10 @@ const getSongsByAnime = async (req, res) => {
 };
 
 const getSongsByArtist = async (req, res) => {
-    const artistName = req.params.name;
+    const artistName = req.query.name || req.params.name;
+    if (!artistName) {
+        return res.status(400).json({ success: false, error: 'Missing artist name' });
+    }
     const { page, limit, offset } = getPagination(req);
 
     try {
